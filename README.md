@@ -4,4 +4,4 @@
 
 界面默认简体中文，可以在「设置」切换繁体中文。设置里也可以打开笔记数据目录。关闭窗口后退出，重新打开会恢复上次选中的笔记和位置。
 
-源码基于花笺 v1.2.0 的 Tauri 项目，保留原始 MIT 许可证。当前开发和构建说明见 [PROJECT.md](PROJECT.md)。
+源码基于花笺 v1.2.0。Windows 程序由 Tauri 和 Cargo 构建，直接嵌入 `web/` 中的界面。参见 [构建与验证](PROJECT.md)、[MIT 许可证](LICENSE) 和 [第三方声明](THIRD_PARTY_NOTICES.md)。

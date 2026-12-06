@@ -16,6 +16,9 @@
 
 ```powershell
 cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+Windows 程序入口为 `src-tauri/src/zh_notes.rs`，图标和窗口权限分别由 `src-tauri/tauri.conf.json` 和 `src-tauri/capabilities/zh-notes-main.json` 指定。
 
 验证窗口时，用独立样例检查复制与换行、中文输入、整页滚动、右键移动和跨分类撤销，并验证回收站重开后可恢复、锁住数据文件时可以另存或退出、损坏主文件时可以恢复备份。记录简繁界面的实际截图。内存按应用归属的进程合计私有驻留。
