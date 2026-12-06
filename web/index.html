@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZH便签</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="zh-notes" lang="zh-CN" aria-label="ZH便签">
+  <div class="fn-layout">
+    <aside class="fn-sidebar" data-aria="sidebar">
+      <div class="fn-create">
+        <button type="button" class="fn-nav-action" data-action="new-note" disabled><i data-lucide="file-plus-2" aria-hidden="true"></i><span data-label="newNote"></span></button>
+        <button type="button" class="fn-nav-action" data-action="new-group" disabled><i data-lucide="folder-plus" aria-hidden="true"></i><span data-label="newGroup"></span></button>
+      </div>
+      <nav class="fn-tree" data-aria="tree"></nav>
+    <footer class="fn-settings">
+        <button type="button" class="fn-nav-action" data-action="settings" data-label="settings" disabled></button>
+      </footer>
+    </aside>
+    <main class="fn-workspace" data-aria="currentNote"><p class="fn-empty" data-label="loading"></p></main>
+  </div>
+  <div class="fn-menu" data-aria="menu" hidden></div>
+  <dialog class="fn-dialog" aria-labelledby="fn-dialog-title">
+    <div>
+      <h2 id="fn-dialog-title"></h2>
+      <div class="fn-dialog-fields"></div>
+      <div class="fn-dialog-actions">
+        <button type="button" class="fn-button" data-action="cancel-dialog"></button>
+        <button type="button" class="fn-button fn-primary" data-action="confirm-dialog"></button>
+      </div>
+    </div>
+  </dialog>
+  <div class="fn-save-error" role="alert" hidden></div>
+  <span class="fn-announcement" role="status" aria-live="polite"></span>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>

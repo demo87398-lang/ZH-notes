@@ -1,84 +1,38 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "花笺",
-  "version": "1.2.0",
-  "identifier": "com.floral-notepaper.app",
+  "productName": "ZH便签",
+  "version": "0.1.0",
+  "identifier": "com.zh-notes.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "taskkill /F /IM floral-notepaper.exe 2>nul & taskkill /F /IM 花笺.exe 2>nul & npm run build",
-    "frontendDist": "../dist"
+    "frontendDist": "../web"
   },
   "app": {
-    "macOSPrivateApi": true,
+    "withGlobalTauri": true,
     "windows": [
       {
         "label": "main",
-        "title": "花笺",
-        "width": 1180,
-        "height": 760,
-        "minWidth": 900,
-        "minHeight": 620,
-        "decorations": false,
-        "transparent": true,
+        "title": "ZH便签",
+        "width": 1000,
+        "height": 690,
+        "minWidth": 620,
+        "minHeight": 390,
+        "theme": "Dark",
         "visible": false,
-        "dragDropEnabled": true
+        "dragDropEnabled": false,
+        "backgroundColor": "#1C211D"
       }
     ],
     "security": {
-      "csp": null,
-      "assetProtocol": {
-        "enable": true,
-        "scope": []
-      }
+      "capabilities": [
+        "zh-notes-main"
+      ],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {
-    "active": true,
-    "targets": ["app", "dmg", "nsis", "deb", "rpm", "appimage"],
-    "linux": {
-      "appimage": {
-        "bundleMediaFramework": false
-      }
-    },
-    "macOS": {
-      "minimumSystemVersion": "15.0"
-    },
-    "windows": {
-      "nsis": {
-        "installMode": "both",
-        "languages": ["SimpChinese"],
-        "displayLanguageSelector": false,
-        "installerIcon": "icons/icon.ico",
-        "installerHooks": "nsis-hooks.nsh"
-      }
-    },
-    "fileAssociations": [
-      {
-        "ext": ["md", "markdown"],
-        "name": "Markdown Document",
-        "description": "Markdown document file",
-        "role": "Editor"
-      },
-      {
-        "ext": ["txt"],
-        "name": "Text Document",
-        "description": "Plain text file",
-        "role": "Editor"
-      }
-    ],
+    "active": false,
     "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/zh-notes.ico"
     ]
-  },
-  "plugins": {
-    "cli": {
-      "description": "Floral Notepaper - lightweight local note app",
-      "args": []
-    }
   }
 }
