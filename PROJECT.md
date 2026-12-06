@@ -1,6 +1,6 @@
 # ZH便签
 
-- 私有仓库为 [demo87398-lang/ZH-notes](https://github.com/demo87398-lang/ZH-notes)，本地远程名称为 `origin`。开发同步使用 `dev`。本地 `main` 暂以花笺 v1.2.0 为基准，`upstream` 用于读取上游源码。
+- 公开仓库为 [demo87398-lang/ZH-notes](https://github.com/demo87398-lang/ZH-notes)，本地远程名称为 `origin`。开发同步使用 `dev`。本地 `main` 暂以花笺 v1.2.0 为基准，`upstream` 用于读取上游源码。
 - 开发同步仅包含源码及构建说明。正式发布前，在用户验收并确认发布去处后准备 Windows 程序包和发布标签，届时再配置云端构建。
 - 首版是独立 Windows x64 本地试用版，沿用 Tauri 2 和系统 WebView2。单窗口运行，点右上角关闭后退出。
 - 笔记以纯文本录入和复制，支持大分类、小分类、独立笔记和多个文字块，默认简体中文，可切换繁体中文。撤销重做历史保留到应用退出，超过容量时回收较旧的记录。
