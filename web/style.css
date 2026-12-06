@@ -1,14 +1,41 @@
-html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #1c211d; }
+/*
+ * 配色与字体取自花笺 v1.2.0 深色主题（src/App.css、src/components/MainWindow.tsx）。
+ * 版面、间距、宽度、圆角与结构保持不变，只调整颜色、字体、字号（含行距、粗细）。
+ * 行尾标「← 花笺」的是改动处。
+ */
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: url("fonts/HarmonyOS_Sans_SC.ttf") format("truetype");
+  font-weight: 40 900;
+  font-display: block;
+}
+
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #1a1917; } /* ← 花笺 cloud */
 
 #zh-notes {
-    --fn-edge: #333b34;
-    --fn-quiet: #a5a399;
-    --fn-ink: #dad6cd;
-    --fn-reading: #b8b4ab;
-    --fn-reading-font: 14px/1.85 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-    --fn-green: #a8d4ad;
-    --fn-select: #293c30;
-    --fn-panel: #1c211d;
+    /* 花笺深色色票 */
+    --hj-paper: #222120;
+    --hj-paper-warm: #2c2a27;
+    --hj-paper-deep: #3c3935;
+    --hj-ink: #e5e1da;
+    --hj-ink-soft: #b5b1a8;
+    --hj-ink-faint: #928f87;
+    --hj-ink-ghost: #706d67;
+    --hj-bamboo: #4faa70;
+    --hj-bamboo-light: #5fc085;
+    --hj-bamboo-mist: #1c2e22;
+    --hj-bamboo-glow: #243a2c;
+    --hj-cloud: #1a1917;
+    --hj-font: "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+
+    --fn-edge: #2a2826;                       /* ← 花笺 paper-deep/30 */
+    --fn-quiet: var(--hj-ink-ghost);          /* ← 花笺 */
+    --fn-ink: var(--hj-ink);                  /* ← 花笺 */
+    --fn-reading: var(--hj-ink-soft);         /* ← 花笺 正文 */
+    --fn-reading-font: 14px/1.9 var(--hj-font); /* ← 花笺 编辑区：14px、行距 1.9 */
+    --fn-green: var(--hj-bamboo);             /* ← 花笺 竹绿 */
+    --fn-select: #1c2920;                     /* ← 花笺 bamboo-mist/70 */
+    --fn-panel: #1c1a19;                      /* ← 花笺 编辑区底 paper/20 */
     position: relative;
     height: 100%;
     color-scheme: dark;
@@ -17,13 +44,14 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     box-sizing: border-box;
     color: var(--fn-ink);
     background: var(--fn-panel);
-    font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    font: 14px/1.55 var(--hj-font);           /* ← 花笺 字体 */
+    -webkit-font-smoothing: antialiased;      /* ← 花笺 */
     text-align: left;
   }
   #zh-notes *, #zh-notes *::before, #zh-notes *::after { box-sizing: border-box; }
   #zh-notes [hidden] { display: none !important; }
   #zh-notes :is(button, input, textarea, select) { font: inherit; }
-  #zh-notes :is(button, input, textarea, select):focus-visible { outline: 2px solid var(--fn-green); outline-offset: 2px; }
+  #zh-notes :is(button, input, textarea, select):focus-visible { outline: 2px solid color-mix(in srgb, var(--hj-bamboo) 45%, transparent); outline-offset: 2px; } /* ← 花笺 */
   #zh-notes :is(h1, h2, p, pre, ul) { margin: 0; }
   #zh-notes button { color: inherit; cursor: pointer; }
   #zh-notes button:disabled { cursor: default; opacity: .48; }
@@ -53,100 +81,115 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     content: ''; position: absolute; width: 9px; height: 10px; border: 1px solid currentColor; border-radius: 2px;
   }
   #zh-notes i[data-lucide="copy"]::before { top: 1px; left: 2px; }
-  #zh-notes i[data-lucide="copy"]::after { top: 4px; left: 5px; background: #303e33; }
+  #zh-notes i[data-lucide="copy"]::after { top: 4px; left: 5px; background: #1e2a21; } /* ← 与复制按钮底色一致 */
   #zh-notes .fn-layout { display: grid; grid-template-columns: clamp(188px, 25%, 240px) minmax(0, 1fr); height: 100%; min-height: 0; }
   #zh-notes .fn-sidebar {
     display: flex; flex-direction: column; min-width: 0; min-height: 0;
-    background: #191e1a; border-right: 1px solid var(--fn-edge); padding: 13px 11px 10px;
+    background: #1f1d1b; border-right: 1px solid var(--fn-edge); padding: 13px 11px 10px; /* ← 花笺 侧栏 paper/40 */
   }
-  #zh-notes .fn-tree { flex: 1 1 auto; min-height: 0; overflow: auto; }
-  #zh-notes .fn-settings { flex: 0 0 auto; margin-top: 10px; padding-top: 6px; border-top: 1px solid #2b342c; }
-  #zh-notes .fn-settings button { color: var(--fn-quiet); }
+  #zh-notes .fn-tree { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-color: var(--hj-ink-ghost) transparent; } /* ← 花笺 滚动条 */
+  #zh-notes .fn-settings { flex: 0 0 auto; margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--fn-edge); } /* ← 花笺 */
+  #zh-notes .fn-settings button { color: var(--hj-ink-faint); font-size: 12px; } /* ← 花笺 */
   #zh-notes .fn-create { display: flex; flex-direction: column; gap: 4px; margin: 0 1px 18px; }
   #zh-notes .fn-nav-action, #zh-notes .fn-group, #zh-notes .fn-note, #zh-notes .fn-menu button {
     display: flex; width: 100%; gap: 8px; align-items: center; border: 1px solid transparent;
     background: transparent; text-align: left; border-radius: 7px; min-height: 33px; padding: 5px 8px;
   }
-  #zh-notes .fn-nav-action { color: #c1e1c2; font-weight: 550; min-height: 34px; }
-  #zh-notes .fn-nav-action:hover, #zh-notes .fn-group:hover, #zh-notes .fn-note:hover, #zh-notes .fn-menu button:hover { background: #273028; }
-  #zh-notes .fn-tree-heading { padding: 0 9px; margin: 0 0 6px; font-size: 12px; color: var(--fn-quiet); font-weight: 550; }
-  #zh-notes .fn-independent { margin-top: 17px; border-top: 1px solid #2b342c; padding-top: 14px; }
+  #zh-notes .fn-nav-action { color: var(--hj-bamboo); font-size: 12px; font-weight: 400; min-height: 34px; } /* ← 花笺「新建笔记」 */
+  #zh-notes .fn-create .fn-nav-action + .fn-nav-action { color: var(--hj-ink-faint); } /* ← 花笺 第二个按钮为淡色 */
+  #zh-notes .fn-nav-action:hover, #zh-notes .fn-group:hover, #zh-notes .fn-note:hover, #zh-notes .fn-menu button:hover { background: #282624; } /* ← 花笺 paper-warm/70 */
+  #zh-notes .fn-create .fn-nav-action:hover { color: var(--hj-bamboo); background: color-mix(in srgb, var(--hj-bamboo-mist) 55%, transparent); } /* ← 花笺 */
+  #zh-notes .fn-tree-heading { padding: 0 9px; margin: 0 0 6px; font-size: 10px; letter-spacing: .08em; color: var(--hj-ink-ghost); font-weight: 400; } /* ← 花笺「28 篇笔记」 */
+  #zh-notes .fn-independent { margin-top: 17px; border-top: 1px solid var(--fn-edge); padding-top: 14px; } /* ← 花笺 */
   #zh-notes .fn-tree ul { list-style: none; padding: 0; }
   #zh-notes .fn-tree li + li { margin-top: 3px; }
-  #zh-notes .fn-group { color: #cdd4ca; font-size: 15px; min-height: 36px; }
-  #zh-notes .fn-group[aria-expanded="true"] { color: var(--fn-green); }
+  #zh-notes .fn-group { color: color-mix(in srgb, var(--hj-bamboo) 70%, #1f1d1b); font-size: 13px; font-weight: 500; min-height: 36px; } /* ← 花笺 分类名为淡竹绿 */
+  #zh-notes .fn-group :is([data-lucide], .lucide) { color: color-mix(in srgb, var(--hj-bamboo) 50%, #1f1d1b); } /* ← 花笺 */
+  #zh-notes .fn-group[aria-expanded="true"] { color: var(--hj-bamboo); }
   #zh-notes .fn-group .fn-caret { width: 13px; height: 13px; flex-basis: 13px; }
   #zh-notes .fn-group[aria-expanded="true"] .fn-caret { transform: rotate(90deg); }
-  #zh-notes ul.fn-children { margin: 4px 0 6px 16px; border-left: 1px solid #344136; padding-left: 7px; }
+  #zh-notes ul.fn-children { margin: 4px 0 6px 16px; border-left: 1px solid color-mix(in srgb, var(--hj-bamboo) 15%, #1f1d1b); padding-left: 7px; } /* ← 花笺 bamboo/15 */
   #zh-notes .fn-note { align-items: flex-start; padding-block: 7px; }
-  #zh-notes .fn-note :is([data-lucide], .lucide) { margin-top: 3px; color: var(--fn-quiet); }
-  #zh-notes .fn-note[aria-current="page"] { border-color: #3b5743; background: var(--fn-select); color: #cdddc9; }
+  #zh-notes .fn-note :is([data-lucide], .lucide) { margin-top: 3px; color: var(--hj-ink-ghost); } /* ← 花笺 */
+  #zh-notes .fn-note[aria-current="page"] { border-color: transparent; background: var(--fn-select); color: var(--hj-bamboo); } /* ← 花笺 选中：淡绿底＋竹绿字 */
+  #zh-notes .fn-note[aria-current="page"] :is([data-lucide], .lucide) { color: color-mix(in srgb, var(--hj-bamboo) 60%, transparent); } /* ← 花笺 */
   #zh-notes .fn-note-meta { min-width: 0; display: block; }
-  #zh-notes .fn-name { display: block; min-width: 0; overflow-wrap: anywhere; font-weight: 560; }
+  #zh-notes .fn-name { display: block; min-width: 0; overflow-wrap: anywhere; font-weight: 500; } /* ← 花笺 font-medium */
+  #zh-notes .fn-note .fn-name { font-size: 13px; color: var(--hj-ink-soft); } /* ← 花笺 笔记标题 13px */
+  #zh-notes .fn-note[aria-current="page"] .fn-name { color: var(--hj-bamboo); } /* ← 花笺 */
   #zh-notes .fn-note-excerpt {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-    margin-top: 3px; color: #a9ad9f; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+    margin-top: 3px; color: var(--hj-ink-ghost); font-size: 11px; line-height: 1.625; overflow-wrap: anywhere; /* ← 花笺 摘要 11px */
   }
+  #zh-notes .fn-note:hover .fn-note-excerpt { color: var(--hj-ink-faint); } /* ← 花笺 */
   #zh-notes .fn-workspace {
     overflow: auto; min-width: 0; min-height: 0; padding: 24px clamp(13px, 3.2vw, 32px) 29px;
-    color: var(--fn-ink); background: var(--fn-panel); scrollbar-color: #49594b transparent;
+    color: var(--fn-ink); background: var(--fn-panel); scrollbar-color: var(--hj-ink-ghost) transparent; /* ← 花笺 滚动条 */
   }
   #zh-notes .fn-page-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; gap: 12px; }
-  #zh-notes .fn-path { display: block; margin-bottom: 2px; color: var(--fn-quiet); font-size: 12px; }
-  #zh-notes .fn-page-name { font-size: clamp(20px, 3vw, 27px); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+  #zh-notes .fn-path { display: block; margin-bottom: 2px; color: var(--hj-ink-ghost); font-size: 11px; } /* ← 花笺 */
+  #zh-notes .fn-page-name { font-size: 20px; font-weight: 700; letter-spacing: .025em; line-height: 1.25; color: var(--hj-ink); overflow-wrap: anywhere; } /* ← 花笺 笔记标题 20px bold */
   #zh-notes .fn-page-head > div { min-width: 0; }
   #zh-notes .fn-button {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 10px;
-    border: 1px solid #414d43; border-radius: 7px; min-height: 31px; background: #2a322b; color: #e1e9e0;
-    font-size: 13px; font-weight: 550;
+    border: 1px solid color-mix(in srgb, var(--hj-paper-deep) 50%, transparent); border-radius: 7px; min-height: 31px;
+    background: color-mix(in srgb, var(--hj-paper-warm) 80%, transparent); color: var(--hj-ink-soft); /* ← 花笺 */
+    font-size: 12px; font-weight: 400; /* ← 花笺 */
   }
-  #zh-notes .fn-button:hover { border-color: #657a69; background: #354236; }
-  #zh-notes .fn-primary { background: #31523a; border-color: #54775a; color: #e1f2e0; min-height: 34px; }
-  #zh-notes .fn-primary:hover { background: #3b6246; border-color: #75977b; }
+  #zh-notes .fn-button:hover { border-color: var(--hj-paper-deep); background: var(--hj-paper-warm); color: var(--hj-ink); } /* ← 花笺 */
+  #zh-notes .fn-primary { background: var(--hj-bamboo-mist); border-color: color-mix(in srgb, var(--hj-bamboo) 30%, transparent); color: var(--hj-bamboo); min-height: 34px; } /* ← 花笺 */
+  #zh-notes .fn-primary:hover { background: var(--hj-bamboo-glow); border-color: color-mix(in srgb, var(--hj-bamboo) 45%, transparent); color: var(--hj-bamboo-light); } /* ← 花笺 */
   #zh-notes .fn-blocks { display: grid; gap: 13px; }
-  #zh-notes .fn-block { min-width: 0; overflow: hidden; background: #242b25; border: 1px solid #39453b; border-radius: 9px; }
+  #zh-notes .fn-block { min-width: 0; overflow: hidden; background: #201e1d; border: 1px solid #2c2a27; border-radius: 9px; } /* ← 花笺 paper 叠在编辑区上 */
   #zh-notes .fn-block-bar {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 7px 12px;
-    padding: 8px 11px; min-height: 48px; border-bottom: 1px solid #364238; background: #282f29;
+    padding: 8px 11px; min-height: 48px; border-bottom: 1px solid #2a2826; background: #232120; /* ← 花笺 */
   }
   #zh-notes .fn-block-left { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; min-width: 0; min-height: 31px; }
   #zh-notes .fn-block-controls, #zh-notes .fn-history { display: flex; gap: 10px; }
   #zh-notes .fn-history { gap: 5px; margin-inline-start: clamp(7px, 1.1vw, 12px); }
-  #zh-notes .fn-block-title { margin-inline-end: clamp(12px, 2.35vw, 24px); font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-  #zh-notes .fn-subtle { border-color: transparent; background: transparent; color: #afb0a3; min-height: 28px; padding-inline: 5px; }
-  #zh-notes .fn-subtle:hover { background: #374439; color: #eff6ee; }
-  #zh-notes .fn-subtle:disabled { background: transparent; border-color: transparent; color: #afb0a3; }
-  #zh-notes .fn-history button:disabled { opacity: .65; }
-  #zh-notes .fn-copy { background: #303e33; border-color: #4a604e; color: #d0e2cf; margin-left: auto; }
-  #zh-notes .fn-copy[data-copied="true"] { color: #c6eccc; }
+  #zh-notes .fn-block-title { margin-inline-end: clamp(12px, 2.35vw, 24px); font-size: 13px; font-weight: 500; color: var(--hj-ink); overflow-wrap: anywhere; } /* ← 花笺 */
+  #zh-notes .fn-subtle { border-color: transparent; background: transparent; color: var(--hj-ink-ghost); min-height: 28px; padding-inline: 5px; font-size: 11px; } /* ← 花笺 工具栏文字按钮 */
+  #zh-notes .fn-subtle:hover { background: var(--hj-paper-warm); color: var(--hj-ink-faint); border-color: transparent; } /* ← 花笺 */
+  #zh-notes .fn-subtle:disabled { background: transparent; border-color: transparent; color: var(--hj-ink-ghost); }
+  #zh-notes .fn-history button:disabled { opacity: .3; } /* ← 花笺 disabled:opacity-30 */
+  #zh-notes .fn-copy { background: #1e2a21; border-color: color-mix(in srgb, var(--hj-bamboo) 22%, transparent); color: var(--hj-bamboo); margin-left: auto; } /* ← 花笺 */
+  #zh-notes .fn-copy:hover { background: var(--hj-bamboo-glow); color: var(--hj-bamboo-light); } /* ← 花笺 */
+  #zh-notes .fn-copy[data-copied="true"] { color: var(--hj-bamboo-light); }
   #zh-notes .fn-text {
     padding: 12px 15px 15px; color: var(--fn-reading); white-space: pre-wrap; overflow-wrap: anywhere;
     font: var(--fn-reading-font);
   }
   #zh-notes .fn-text[data-collapsed="true"] {
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; /* ← 收起时从 2 行改为 6 行 */
     padding-block: 0; margin-block: 12px 15px;
   }
   #zh-notes .fn-text:empty { min-height: 39px; }
-  #zh-notes .fn-empty { color: var(--fn-quiet); padding: 20px 1px; }
+  #zh-notes .fn-empty { color: var(--hj-ink-ghost); padding: 20px 1px; } /* ← 花笺 */
   #zh-notes .fn-edit-fields { display: grid; gap: 9px; padding: 12px; }
   #zh-notes :is(.fn-edit-fields, .fn-dialog) :is(input, textarea, select) {
-    width: 100%; min-width: 0; border: 1px solid #526052; background: #1b221c; border-radius: 6px;
-    color: var(--fn-ink); padding: 7px 9px;
+    width: 100%; min-width: 0; border: 1px solid color-mix(in srgb, var(--hj-paper-deep) 70%, transparent); background: var(--hj-cloud); border-radius: 6px; /* ← 花笺 */
+    color: var(--fn-ink); padding: 7px 9px; caret-color: var(--hj-bamboo); /* ← 花笺 */
   }
+  #zh-notes :is(.fn-edit-fields, .fn-dialog) :is(input, textarea, select):focus { border-color: color-mix(in srgb, var(--hj-bamboo) 35%, transparent); } /* ← 花笺 */
+  #zh-notes :is(input, textarea)::placeholder { color: color-mix(in srgb, var(--hj-ink-ghost) 60%, transparent); } /* ← 花笺 */
   #zh-notes .fn-edit-fields textarea { color: var(--fn-reading); font: var(--fn-reading-font); }
   #zh-notes textarea { resize: vertical; }
   #zh-notes .fn-menu {
     position: absolute; z-index: 5; min-width: 155px; max-width: calc(100% - 12px); padding: 4px;
-    border-radius: 8px; border: 1px solid #526352; background: #2a342c; box-shadow: 0 10px 25px #0e130fb3;
+    border-radius: 8px; border: 1px solid color-mix(in srgb, var(--hj-paper-deep) 50%, transparent); /* ← 花笺 */
+    background: color-mix(in srgb, var(--hj-cloud) 95%, transparent); box-shadow: 0 10px 25px rgba(0, 0, 0, .5); /* ← 花笺 */
+    font-size: 12px; color: var(--hj-ink-soft); /* ← 花笺 菜单 12px */
   }
-  #zh-notes .fn-menu .fn-danger { color: #ffc2b8; }
+  #zh-notes .fn-menu button:hover { background: color-mix(in srgb, var(--hj-bamboo-mist) 60%, transparent); color: var(--hj-bamboo); } /* ← 花笺 */
+  #zh-notes .fn-menu .fn-danger { color: #f87171; } /* ← 花笺 red-400 */
+  #zh-notes .fn-menu .fn-danger:hover { background: rgba(220, 38, 38, .15); color: #f87171; } /* ← 花笺 */
   #zh-notes .fn-dialog {
-    width: min(390px, calc(100% - 24px)); color: var(--fn-ink); background: #263027; border: 1px solid #546558;
-    border-radius: 10px; padding: 18px; box-shadow: 0 14px 32px #0006;
+    width: min(390px, calc(100% - 24px)); color: var(--fn-ink); background: var(--hj-paper); border: 1px solid color-mix(in srgb, var(--hj-paper-deep) 70%, transparent); /* ← 花笺 */
+    border-radius: 10px; padding: 18px; box-shadow: 0 14px 32px rgba(0, 0, 0, .5); /* ← 花笺 */
   }
-  #zh-notes .fn-dialog::backdrop { background: #101610a6; }
-  #zh-notes .fn-dialog h2 { font-size: 17px; font-weight: 650; margin-bottom: 12px; }
+  #zh-notes .fn-dialog::backdrop { background: rgba(10, 9, 8, .6); } /* ← 花笺 */
+  #zh-notes .fn-dialog h2 { font-size: 16px; font-weight: 700; margin-bottom: 12px; } /* ← 花笺 */
   #zh-notes .fn-dialog-fields { display: grid; gap: 8px; }
   #zh-notes .fn-open-data { justify-self: start; }
   #zh-notes .fn-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
@@ -154,7 +197,7 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
   #zh-notes .fn-save-error {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     position: absolute; right: 12px; bottom: 12px; z-index: 6; max-width: calc(100% - 24px);
-    color: #ffd0c8; background: #43302d; border: 1px solid #69504a; border-radius: 7px; padding: 8px 11px;
+    color: #f87171; background: #2b1d1b; border: 1px solid rgba(220, 38, 38, .3); border-radius: 7px; padding: 8px 11px; /* ← 花笺 */
   }
   @media (max-width: 550px) {
     #zh-notes .fn-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 41%) minmax(0, 1fr); }

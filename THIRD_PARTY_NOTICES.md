@@ -9,5 +9,6 @@ Copyright 2021 Huawei Device Co., Ltd.
 HarmonyOS Sans Fonts Software is licensed under the HarmonyOS Sans Fonts License Agreement. The full license text is retained at:
 
 - `src/assets/fonts/LICENSE_Fonts`
+- `web/fonts/LICENSE_Fonts`（ZH便签界面使用的同一份字体与许可证）
 
 The font is bundled only as part of this application and is not redistributed or sold as a standalone font package.
