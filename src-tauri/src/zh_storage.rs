@@ -18,7 +18,7 @@ const SCHEMA_VERSION: u32 = 1;
 const DOCUMENT_FILE: &str = "笔记.json";
 const VIEW_FILE: &str = "界面.json";
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Group {
     id: String,
@@ -27,7 +27,7 @@ struct Group {
     open: bool,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Note {
     id: String,
@@ -36,7 +36,7 @@ struct Note {
     blocks: Vec<Block>,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Block {
     id: String,
     #[serde(default)]
@@ -46,13 +46,13 @@ struct Block {
     collapsed: bool,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct IndexedNote {
     index: usize,
     note: Note,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum DeletedItem {
     Block { index: usize, note_id: String, note_name: String, block: Block },
@@ -60,7 +60,7 @@ enum DeletedItem {
     Group { index: usize, group: Group, notes: Vec<IndexedNote> },
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct TrashEntry {
     id: String,
@@ -69,7 +69,7 @@ struct TrashEntry {
     item: DeletedItem,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct ViewState {
     selected_id: Option<String>,
@@ -80,7 +80,7 @@ pub(crate) struct ViewState {
     open_groups: BTreeMap<String, bool>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Document {
     version: u32,
     groups: Vec<Group>,
@@ -113,6 +113,12 @@ struct StorageState {
     has_primary: bool,
     preview: Option<recovery::PreparedRecovery>,
     next_token: u64,
+}
+
+impl StorageState {
+    fn recovery_source(&self) -> Option<&Path> {
+        self.preview.as_ref().map(recovery::PreparedRecovery::source)
+    }
 }
 
 impl Storage {
@@ -203,6 +209,10 @@ fn read_document(path: &Path) -> io::Result<Option<Document>> {
 }
 
 fn validate_document(document: &Document) -> io::Result<()> {
+    document_ids(document).map(drop)
+}
+
+fn document_ids(document: &Document) -> io::Result<HashSet<String>> {
     if document.version != SCHEMA_VERSION {
         return Err(io::Error::new(io::ErrorKind::Unsupported, "Unsupported document version"));
     }
@@ -246,7 +256,7 @@ fn validate_document(document: &Document) -> io::Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(seen)
 }
 
 fn now_ms() -> u64 {
@@ -278,7 +288,9 @@ pub(crate) async fn load_document(app: AppHandle) -> Result<LoadedDocument, Stor
             Some(document) => {
                 state.has_primary = true;
                 let backup_warning = match backups::list(directory) {
-                    Ok(files) if files.is_empty() => backups::keep(directory, &document, false).is_err(),
+                    Ok(files) if files.is_empty() => {
+                        backups::keep(directory, &document, false, state.recovery_source()).is_err()
+                    }
                     Ok(_) => false,
                     Err(_) => true,
                 };
@@ -309,10 +321,18 @@ pub(crate) async fn save_document(document: Document, app: AppHandle) -> Result<
         if previous.is_none() && (state.has_primary || backups::list(directory).is_ok_and(|files| !files.is_empty())) {
             return Err(StorageError::new("mainMissing"));
         }
+        let preview = state.preview.as_mut();
+        if preview.as_ref().is_some_and(|preview| !preview.primary_matches(&path)) {
+            return Err(StorageError::new("mainChanged"));
+        }
         write_json_file(&path, &document, previous.is_some())?;
+        // Keep the preview valid for our own saves while preserving its check for outside changes.
+        if let Some(preview) = preview {
+            preview.update_primary_stamp(&path);
+        }
         state.has_primary = true;
         let backup_source = previous.as_ref().unwrap_or(&document);
-        let backup_warning = backups::keep(directory, backup_source, false).is_err();
+        let backup_warning = backups::keep(directory, backup_source, false, state.recovery_source()).is_err();
         Ok(SaveReport { backup_warning })
     }).await
 }

@@ -126,7 +126,8 @@ fn main() {
             zh_storage::load_document, zh_storage::save_document, zh_storage::save_view,
             zh_storage::list_backups, zh_storage::save_copy,
             zh_storage::recovery::preview_backup, zh_storage::recovery::preview_import,
-            zh_storage::recovery::apply_recovery, zh_storage::recovery::rebuild_document,
+            zh_storage::recovery::apply_recovery, zh_storage::recovery::cancel_recovery,
+            zh_storage::recovery::rebuild_document,
             open_data_directory, copy_text, show_main, exit_after_save
         ])
         .run(tauri::generate_context!())

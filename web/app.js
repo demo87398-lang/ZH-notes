@@ -888,11 +888,13 @@ function showLoadError(error) {
 }
 
 function recoveryError(error) {
-  openDialog(t('restoreFailed'), `<p role="alert">${esc(storageMessage(error))}</p>`, '', null,
-    storageReady && settingsDraft ? openSettings : null);
+  openDialog(t('restoreFailed'), `<p role="alert">${esc(storageMessage(error))}</p>`, '', null, () => {
+    if (activeRecovery) void openBackups();
+    else if (storageReady && settingsDraft) openSettings();
+  });
 }
 
-async function runRecovery(task) {
+async function runRecovery(task, onError = recoveryError) {
   if (closing || recoveryBusy) return;
   recoveryBusy = true;
   root.inert = true;
@@ -900,7 +902,7 @@ async function runRecovery(task) {
   try {
     await task();
   } catch (error) {
-    recoveryError(error);
+    onError(error);
   } finally {
     dialog.inert = false;
     root.inert = false;
@@ -912,6 +914,7 @@ async function runRecovery(task) {
 function openBackups() {
   captureSettings();
   return runRecovery(async () => {
+    await endRecovery();
     const backups = await invoke('list_backups').catch(() => null);
     const options = (backups ?? []).map((id) => `<option value="${id}">${esc(trashDate(id))}</option>`).join('');
     openDialog(t('backupAndRecovery'), `${options
@@ -925,9 +928,14 @@ function openBackups() {
   });
 }
 
+async function endRecovery() {
+  if (!activeRecovery) return;
+  await invoke('cancel_recovery', { token: activeRecovery.token });
+  activeRecovery = null;
+}
+
 function previewRecovery(timestamp) {
   return runRecovery(async () => {
-    if (storageReady) await flushSave();
     const preview = timestamp === undefined
       ? await invoke('preview_import', { title: t('importCopy') })
       : await invoke('preview_backup', { timestamp });
@@ -935,17 +943,21 @@ function previewRecovery(timestamp) {
   });
 }
 
-function showRecoveryPreview(preview) {
+function showRecoveryPreview(preview, selectedNoteId = null, restored = false) {
   activeRecovery = preview;
-  const noteOptions = preview.notes.map((note) => `<option value="${note.id}">${esc(note.name)}</option>`).join('');
+  const noteOptions = preview.notes.map((note) =>
+    `<option value="${note.id}"${note.id === selectedNoteId ? ' selected' : ''}>${esc(note.name)}</option>`).join('');
   const oneNote = storageReady && noteOptions;
   const name = preview.timestamp ? trashDate(preview.timestamp) : preview.name;
+  const restoredNote = restored && preview.notes.find((note) => note.id === selectedNoteId);
   openDialog(t('previewRecovery'), `<p>${esc(name)}</p>
     <p>${t('recoveryCounts', preview.notes.length, preview.groupCount, preview.trashCount)}</p>
+    ${restoredNote ? `<p role="status">${esc(t('recoveryNoteRestored', restoredNote.name))}</p>` : ''}
     ${oneNote ? `<label for="fn-recovery-note">${t('recoveryNote')}</label>
       <select id="fn-recovery-note" name="value">${noteOptions}</select><p class="fn-recovery-excerpt"></p>` : ''}
     <div class="fn-inline-actions"><button type="button" class="fn-button" data-action="restore-entire">${t('restoreEntire')}</button></div>`,
   oneNote ? t('restoreOne') : '', (id) => confirmRecovery(id), () => { void openBackups(); });
+  cancel.textContent = t('backToBackups');
   const selector = fields.querySelector('#fn-recovery-note');
   if (selector) {
     const updateExcerpt = () => {
@@ -957,24 +969,28 @@ function showRecoveryPreview(preview) {
   }
 }
 
-function confirmRecovery(noteId) {
+function confirmRecovery(noteId, rebuilt = false) {
   const preview = activeRecovery;
   if (!preview) return;
   const title = t(noteId ? 'restoreOne' : 'restoreEntire');
   const note = preview.notes.find((note) => note.id === noteId);
   const message = note ? t('restoreOneConfirm', note.name)
     : t(storageReady ? 'restoreEntireConfirm' : 'restoreEntireStartupConfirm');
-  openDialog(title, `<p>${esc(message)}</p>`, t('restore'), () => {
+  const backToPreview = () => showRecoveryPreview(preview, noteId);
+  openDialog(title, `${rebuilt ? `<p role="status">${t('rebuilt')}</p>` : ''}<p>${esc(message)}</p>`, t('restore'), () => {
     void runRecovery(async () => {
       const oldBlocks = noteId ? notes.find((item) => item.id === noteId)?.blocks ?? [] : [];
-      if (storageReady) await flushView().catch(() => {});
+      if (storageReady) {
+        await flushSave();
+        await flushView().catch(() => {});
+      }
       const report = await invoke('apply_recovery', {
         token: preview.token, noteId, view: storageReady ? viewState() : null,
       });
       activeEdit = null;
       draftBlocks.clear();
       savedRevision = revision;
-      activeRecovery = null;
+      if (!noteId) activeRecovery = null;
       settingsDraft = null;
       if (noteId) {
         for (const block of oldBlocks) discardBlockHistory(block.id);
@@ -988,19 +1004,34 @@ function confirmRecovery(noteId) {
       if (storageReady) {
         saveError.hidden = true;
         showBackupStatus(report);
-        showNotice(t('restored'));
+        if (noteId) showRecoveryPreview(preview, noteId, true);
+        else showNotice(t('restored'));
+      } else {
+        await endRecovery();
       }
+    }, (error) => {
+      if (!canRebuild(error)) {
+        recoveryError(error);
+        return;
+      }
+      openDialog(t('restoreFailed'), `<p role="alert">${esc(storageMessage(error))}</p>
+        <p>${t('rebuildBeforeRecovery')}</p>`, t('rebuildCurrent'),
+      () => confirmRebuild(false, () => confirmRecovery(noteId, true), backToPreview), backToPreview);
+      cancel.focus();
     });
-  }, () => showRecoveryPreview(preview));
+  }, backToPreview);
   cancel.focus();
 }
 
-function confirmRebuild(closeAfter) {
+function confirmRebuild(closeAfter, onSuccess = null, onCancel = null) {
   const title = t('rebuildCurrent');
   openDialog(title, `<p>${t('rebuildConfirm')}</p>`, title, () => {
     if (closeAfter) void attemptClose('rebuild');
-    else void runRecovery(rebuildCurrent);
-  }, closeAfter ? () => showCloseDialog(closeError) : null);
+    else void runRecovery(async () => {
+      await rebuildCurrent();
+      onSuccess?.();
+    });
+  }, closeAfter ? () => showCloseDialog(closeError) : onCancel);
   cancel.focus();
 }
 
@@ -1036,6 +1067,7 @@ async function attemptClose(mode = 'save') {
   root.inert = true;
   dialog.inert = true;
   try {
+    await endRecovery().catch(() => {});
     if (mode === 'save') await flushSave();
     if (mode === 'rebuild') await rebuildCurrent();
     if (mode === 'copy') {

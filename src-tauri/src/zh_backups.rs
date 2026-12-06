@@ -64,7 +64,9 @@ fn same_content(first: &Document, second: &Document) -> bool {
         && first.groups.iter().map(|g| (&g.id, &g.name)).eq(second.groups.iter().map(|g| (&g.id, &g.name)))
 }
 
-pub(super) fn keep(directory: &Path, document: &Document, force: bool) -> io::Result<()> {
+pub(super) fn keep(
+    directory: &Path, document: &Document, force: bool, protected_source: Option<&Path>,
+) -> io::Result<()> {
     let now = now_ms();
     let mut backups = list(directory)?;
     if let Some(latest) = backups.first() {
@@ -90,9 +92,42 @@ pub(super) fn keep(directory: &Path, document: &Document, force: bool) -> io::Re
     for (index, backup) in backups.iter().enumerate() {
         let day = now.saturating_sub(backup.timestamp) / DAY_MS;
         let daily = day < DAILY_LIMIT && days.insert(day);
-        if index >= RECENT_LIMIT && !daily {
+        if index >= RECENT_LIMIT && !daily && protected_source != Some(backup.path.as_path()) {
             let _ = fs::remove_file(&backup.path);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::zh_storage::{Group, write_json_file};
+
+    #[test]
+    fn active_source_survives_recovery_backups_until_released() {
+        let data = tempfile::tempdir().unwrap();
+        let directory = data.path();
+        let folder = directory.join(DIRECTORY);
+        fs::create_dir(&folder).unwrap();
+        let source = folder.join(format!("{}.json", now_ms() - 3 * HOUR_MS));
+        write_json_file(&source, &Document::default(), false).unwrap();
+        let mut document = Document::default();
+        document.groups.push(Group { id: "group".into(), name: String::new(), open: false });
+
+        for index in 0..(RECENT_LIMIT + 2) {
+            document.groups[0].name = format!("Version {index}");
+            keep(directory, &document, true, Some(&source)).unwrap();
+            assert!(source.is_file());
+        }
+        assert_eq!(list(directory).unwrap().len(), RECENT_LIMIT + 1);
+        let newest = list(directory).unwrap().remove(0);
+        let saved = read_snapshot(&newest.path).unwrap().unwrap();
+        assert!(same_content(&saved, &document));
+
+        document.groups[0].name = "After recovery".into();
+        keep(directory, &document, true, None).unwrap();
+        assert!(!source.exists());
+        assert_eq!(list(directory).unwrap().len(), RECENT_LIMIT);
+    }
 }

@@ -5341,6 +5341,7 @@ dependencies = [
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-single-instance",
  "tempfile",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 
