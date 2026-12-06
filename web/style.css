@@ -210,11 +210,13 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     display: grid; justify-items: end; gap: 6px; position: absolute; right: 12px; bottom: 12px;
     z-index: 6; max-width: calc(100% - 24px); pointer-events: none;
   }
-  #zh-notes :is(.fn-notice, .fn-save-error) {
+  #zh-notes :is(.fn-notice, .fn-backup-status, .fn-save-error) {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; pointer-events: auto;
     border-radius: 7px; padding: 8px 11px;
   }
   #zh-notes .fn-notice { background: var(--hj-paper); border: 1px solid var(--hj-paper-deep); color: var(--fn-ink); }
+  #zh-notes .fn-backup-status { background: #2b241b; border: 1px solid #634d2b; color: #ebc884; }
+  #zh-notes .fn-recovery-excerpt { color: var(--hj-ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
   #zh-notes .fn-save-error { color: #f87171; background: #2b1d1b; border: 1px solid rgba(220, 38, 38, .3); }
   @media (max-width: 550px) {
     #zh-notes .fn-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 41%) minmax(0, 1fr); }

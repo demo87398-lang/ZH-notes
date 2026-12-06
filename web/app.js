@@ -12,6 +12,7 @@ const cancel = dialog.querySelector('[data-action="cancel-dialog"]');
 const announcement = root.querySelector('.fn-announcement');
 const saveError = root.querySelector('.fn-save-error');
 const notice = root.querySelector('.fn-notice');
+const backupStatus = root.querySelector('.fn-backup-status');
 const desktop = window.__TAURI__;
 const invoke = (command, args) => desktop.core.invoke(command, args);
 const { t, setLanguage, getLanguage } = createLocale();
@@ -34,6 +35,9 @@ let pendingView;
 let savedView;
 let closeError;
 let closing = false;
+let recoveryBusy = false;
+let activeRecovery;
+let settingsDraft;
 let renderedNoteId = null;
 let noticeTimer;
 let fontSize = 14;
@@ -57,8 +61,23 @@ function translateShell() {
   root.querySelectorAll('[data-aria]').forEach((item) => { item.setAttribute('aria-label', t(item.dataset.aria)); });
 }
 
+const storageMessages = new Set([
+  'mainMissing', 'mainCorrupt', 'mainPresent', 'mainChanged', 'sourceChanged', 'backupUnavailable',
+  'recoveryBackupFailed', 'archiveFailed', 'invalidDocument', 'incompatibleDocument',
+  'ioPermission', 'ioFull', 'fileInUse', 'fileMissing', 'fileExists',
+]);
+const storageMessage = (error) => t(storageMessages.has(error?.code) ? error.code : 'fileError');
+const canRebuild = (error) => storageReady && ['mainMissing', 'mainCorrupt'].includes(error?.code);
+
+function showBackupStatus(report) {
+  backupStatus.hidden = !report?.backupWarning;
+}
+
 function showError(message, error) {
-  saveError.innerHTML = `<span>${esc(message)} ${esc(error)}</span><button type="button" class="fn-button" data-action="retry-save">${t('retry')}</button>`;
+  saveError.innerHTML = `<span>${esc(message)} ${esc(storageMessage(error))}</span><div class="fn-inline-actions">
+    <button type="button" class="fn-button" data-action="retry-save">${t('retry')}</button>
+    ${canRebuild(error) ? `<button type="button" class="fn-button" data-action="rebuild-current">${t('rebuildCurrent')}</button>` : ''}
+  </div>`;
   saveError.hidden = false;
 }
 
@@ -112,8 +131,9 @@ function flushView() {
 async function saveChanges() {
   while (savedRevision !== revision) {
     const targetRevision = revision;
-    await invoke('save_document', { document: documentSnapshot() });
+    const report = await invoke('save_document', { document: documentSnapshot() });
     savedRevision = targetRevision;
+    showBackupStatus(report);
   }
   saveError.hidden = true;
 }
@@ -149,12 +169,14 @@ async function initialize() {
     recoverSelection();
     storageReady = true;
     translateShell();
+    showBackupStatus(loaded);
     root.querySelectorAll('.fn-create button, [data-action="settings"]').forEach((button) => { button.disabled = false; });
     render();
     pane.scrollTop = view.contentScroll || 0;
     tree.scrollTop = view.treeScroll || 0;
   } catch (error) {
     storageReady = false;
+    showBackupStatus(null);
     root.querySelectorAll('.fn-create button, [data-action="settings"]').forEach((button) => { button.disabled = true; });
     showLoadError(error);
   }
@@ -483,17 +505,21 @@ function trashDate(timestamp) {
 }
 
 function openTrash() {
+  captureSettings();
   const items = trash.map((entry) => `<li>
     <div><strong>${esc(trashTitle(entry))}</strong>
     <span>${t(entry.kind)} · ${esc(trashDate(entry.deletedAt))}</span></div>
     <button type="button" class="fn-button" data-action="restore-trash" data-id="${entry.id}">${t('restore')}</button>
     <button type="button" class="fn-button fn-danger" data-action="purge-trash" data-id="${entry.id}">${t('purge')}</button>
   </li>`).join('');
-  openDialog(t('trash'), `${items ? `<ul class="fn-trash-list">${items}</ul>` : `<p>${t('trashEmpty')}</p>`}
+  const bytes = items ? new Blob([JSON.stringify(trash)]).size : 0;
+  const size = new Intl.NumberFormat(getLanguage(), { style: 'unit', unit: bytes >= 1024 * 1024 ? 'megabyte' : 'kilobyte',
+    maximumFractionDigits: 1 }).format(bytes / (bytes >= 1024 * 1024 ? 1024 * 1024 : 1024));
+  openDialog(t('trash'), `${items ? `<p>${t('trashSize', trash.length, size)}</p><ul class="fn-trash-list">${items}</ul>` : `<p>${t('trashEmpty')}</p>`}
     <div class="fn-inline-actions">
       <button type="button" class="fn-button" data-action="settings">${t('backToSettings')}</button>
       ${items ? `<button type="button" class="fn-button fn-danger" data-action="empty-trash">${t('emptyTrash')}</button>` : ''}
-    </div>`, '', null);
+    </div>`, '', null, () => { settingsDraft = null; });
 }
 
 function removeTrash(id) {
@@ -771,8 +797,16 @@ root.addEventListener('click', (event) => {
     removeTrash(button.dataset.id);
   } else if (action === 'open-backups') {
     void openBackups();
+  } else if (action === 'import-copy') {
+    void previewRecovery();
+  } else if (action === 'restore-entire') {
+    confirmRecovery(null);
+  } else if (action === 'show-recovery-preview') {
+    if (activeRecovery) showRecoveryPreview(activeRecovery);
+  } else if (action === 'rebuild-current' || action === 'rebuild-and-close') {
+    confirmRebuild(action === 'rebuild-and-close');
   } else if (action === 'open-directory') {
-    void invoke('open_data_directory').catch((error) => { showNotice(t('directoryFailed') + ' ' + error); });
+    void invoke('open_data_directory').catch(() => { showNotice(t('directoryFailed')); });
   } else if (action === 'retry-save') {
     void flushSave().catch(() => {});
   } else if (action === 'retry-load') {
@@ -808,72 +842,187 @@ root.addEventListener('click', (event) => {
   }
 });
 
+function captureSettings() {
+  const language = fields.querySelector('#fn-language');
+  const size = fields.querySelector('#fn-font-size');
+  if (language && size) settingsDraft = { language: language.value, fontSize: Number(size.value) };
+}
+
 function openSettings() {
+  const draft = settingsDraft ?? { language: getLanguage(), fontSize };
   openDialog(t('settings'), `<label for="fn-language">${t('language')}</label>
     <select id="fn-language" name="value">
-      <option value="zh-CN"${getLanguage() === 'zh-CN' ? ' selected' : ''}>简体中文</option>
-      <option value="zh-TW"${getLanguage() === 'zh-TW' ? ' selected' : ''}>繁體中文</option>
+      <option value="zh-CN"${draft.language === 'zh-CN' ? ' selected' : ''}>简体中文</option>
+      <option value="zh-TW"${draft.language === 'zh-TW' ? ' selected' : ''}>繁體中文</option>
     </select>
     <label for="fn-font-size">${t('fontSize')}</label>
     <select id="fn-font-size">
       ${Array.from({ length: 13 }, (_, index) => index + 12).map((size) =>
-        `<option value="${size}"${size === fontSize ? ' selected' : ''}>${size}</option>`).join('')}
+        `<option value="${size}"${size === draft.fontSize ? ' selected' : ''}>${size}</option>`).join('')}
     </select>
     <label for="fn-data-directory">${t('dataDirectory')}</label>
     <input id="fn-data-directory" type="text" value="${esc(dataDirectory)}" readonly>
     <div class="fn-inline-actions">
       <button type="button" class="fn-button" data-action="open-directory">${t('openDataDirectory')}</button>
       <button type="button" class="fn-button" data-action="open-trash">${t('trash')}</button>
-    </div>`,
-  t('confirm'), (nextLanguage) => {
+      <button type="button" class="fn-button" data-action="open-backups">${t('backupAndRecovery')}</button>
+    </div>`, t('confirm'), (nextLanguage) => {
     setLanguage(nextLanguage);
     fontSize = Number(fields.querySelector('#fn-font-size').value);
+    settingsDraft = null;
     root.style.setProperty('--fn-reading-size', fontSize + 'px');
     translateShell();
     render();
     queueView();
-  });
+  }, () => { settingsDraft = null; });
 }
 
 function showLoadError(error) {
-  pane.innerHTML = `<p class="fn-empty">${t('loadFailed')} ${esc(error)}</p>
+  pane.innerHTML = `<p class="fn-empty">${t('loadFailed')} ${esc(storageMessage(error))}</p>
     <div class="fn-inline-actions">
       <button type="button" class="fn-button" data-action="retry-load">${t('retry')}</button>
       <button type="button" class="fn-button" data-action="open-backups">${t('restoreBackup')}</button>
+      <button type="button" class="fn-button" data-action="import-copy">${t('importCopy')}</button>
       <button type="button" class="fn-button" data-action="open-directory">${t('openDataDirectory')}</button>
     </div>`;
 }
 
-async function restoreBackup(timestamp) {
+function recoveryError(error) {
+  openDialog(t('restoreFailed'), `<p role="alert">${esc(storageMessage(error))}</p>`, '', null,
+    storageReady && settingsDraft ? openSettings : null);
+}
+
+async function runRecovery(task) {
+  if (closing || recoveryBusy) return;
+  recoveryBusy = true;
+  root.inert = true;
+  dialog.inert = true;
   try {
-    await invoke('restore_backup', { timestamp: Number(timestamp) });
-    await initialize();
-    if (storageReady) showNotice(t('restored'));
+    await task();
   } catch (error) {
-    showLoadError(t('restoreFailed') + ' ' + error);
+    recoveryError(error);
+  } finally {
+    dialog.inert = false;
+    root.inert = false;
+    recoveryBusy = false;
+    if (dialog.open) (fields.querySelector('select, button:not([disabled])') ?? cancel).focus();
   }
 }
 
-async function openBackups() {
-  try {
-    const backups = await invoke('list_backups');
-    const options = backups.map((id) => `<option value="${id}">${esc(trashDate(id))}</option>`).join('');
-    openDialog(t('restoreBackup'), options
-      ? `<p>${t('restoreBackupHint')}</p><label for="fn-backup">${t('backupDate')}</label>
-         <select id="fn-backup" name="value">${options}</select>`
-      : `<p>${t('noBackups')}</p>`,
-    options ? t('restore') : '', (timestamp) => { void restoreBackup(timestamp); });
-  } catch (error) {
-    showLoadError(error);
+function openBackups() {
+  captureSettings();
+  return runRecovery(async () => {
+    const backups = await invoke('list_backups').catch(() => null);
+    const options = (backups ?? []).map((id) => `<option value="${id}">${esc(trashDate(id))}</option>`).join('');
+    openDialog(t('backupAndRecovery'), `${options
+      ? `<label for="fn-backup">${t('backupDate')}</label><select id="fn-backup" name="value">${options}</select>`
+      : `<p>${t(backups ? 'noBackups' : 'backupUnavailable')}</p>`}
+      <div class="fn-inline-actions">
+        ${storageReady ? `<button type="button" class="fn-button" data-action="settings">${t('backToSettings')}</button>` : ''}
+        <button type="button" class="fn-button" data-action="import-copy">${t('importCopy')}</button>
+      </div>`, options ? t('previewRecovery') : '', (timestamp) => { void previewRecovery(Number(timestamp)); },
+    () => { settingsDraft = null; });
+  });
+}
+
+function previewRecovery(timestamp) {
+  return runRecovery(async () => {
+    if (storageReady) await flushSave();
+    const preview = timestamp === undefined
+      ? await invoke('preview_import', { title: t('importCopy') })
+      : await invoke('preview_backup', { timestamp });
+    if (preview) showRecoveryPreview(preview);
+  });
+}
+
+function showRecoveryPreview(preview) {
+  activeRecovery = preview;
+  const noteOptions = preview.notes.map((note) => `<option value="${note.id}">${esc(note.name)}</option>`).join('');
+  const oneNote = storageReady && noteOptions;
+  const name = preview.timestamp ? trashDate(preview.timestamp) : preview.name;
+  openDialog(t('previewRecovery'), `<p>${esc(name)}</p>
+    <p>${t('recoveryCounts', preview.notes.length, preview.groupCount, preview.trashCount)}</p>
+    ${oneNote ? `<label for="fn-recovery-note">${t('recoveryNote')}</label>
+      <select id="fn-recovery-note" name="value">${noteOptions}</select><p class="fn-recovery-excerpt"></p>` : ''}
+    <div class="fn-inline-actions"><button type="button" class="fn-button" data-action="restore-entire">${t('restoreEntire')}</button></div>`,
+  oneNote ? t('restoreOne') : '', (id) => confirmRecovery(id), () => { void openBackups(); });
+  const selector = fields.querySelector('#fn-recovery-note');
+  if (selector) {
+    const updateExcerpt = () => {
+      const selected = preview.notes.find((note) => note.id === selector.value);
+      fields.querySelector('.fn-recovery-excerpt').textContent = selected?.excerpt ?? '';
+    };
+    selector.addEventListener('change', updateExcerpt);
+    updateExcerpt();
   }
+}
+
+function confirmRecovery(noteId) {
+  const preview = activeRecovery;
+  if (!preview) return;
+  const title = t(noteId ? 'restoreOne' : 'restoreEntire');
+  const note = preview.notes.find((note) => note.id === noteId);
+  const message = note ? t('restoreOneConfirm', note.name)
+    : t(storageReady ? 'restoreEntireConfirm' : 'restoreEntireStartupConfirm');
+  openDialog(title, `<p>${esc(message)}</p>`, t('restore'), () => {
+    void runRecovery(async () => {
+      const oldBlocks = noteId ? notes.find((item) => item.id === noteId)?.blocks ?? [] : [];
+      if (storageReady) await flushView().catch(() => {});
+      const report = await invoke('apply_recovery', {
+        token: preview.token, noteId, view: storageReady ? viewState() : null,
+      });
+      activeEdit = null;
+      draftBlocks.clear();
+      savedRevision = revision;
+      activeRecovery = null;
+      settingsDraft = null;
+      if (noteId) {
+        for (const block of oldBlocks) discardBlockHistory(block.id);
+      } else {
+        for (const id of sessionHistory.keys()) discardBlockHistory(id);
+      }
+      await initialize();
+      if (noteId) {
+        for (const block of notes.find((item) => item.id === noteId)?.blocks ?? []) discardBlockHistory(block.id);
+      }
+      if (storageReady) {
+        saveError.hidden = true;
+        showBackupStatus(report);
+        showNotice(t('restored'));
+      }
+    });
+  }, () => showRecoveryPreview(preview));
+  cancel.focus();
+}
+
+function confirmRebuild(closeAfter) {
+  const title = t('rebuildCurrent');
+  openDialog(title, `<p>${t('rebuildConfirm')}</p>`, title, () => {
+    if (closeAfter) void attemptClose('rebuild');
+    else void runRecovery(rebuildCurrent);
+  }, closeAfter ? () => showCloseDialog(closeError) : null);
+  cancel.focus();
+}
+
+async function rebuildCurrent() {
+  clearTimeout(saveTimer);
+  await pendingSave?.catch(() => {});
+  const report = await invoke('rebuild_document', { document: documentSnapshot() });
+  savedRevision = revision;
+  saveError.hidden = true;
+  showBackupStatus(report);
+  showNotice(t('rebuilt'));
 }
 
 function showCloseDialog(error, copyError) {
+  const copyFeedback = copyError?.code === 'fileExists' ? t('fileExists') : copyError
+    ? t('copyFileFailed') + ' ' + storageMessage(copyError) : '';
   openDialog(t('closeSaveFailed'), `<p>${t('closeSaveHint')}</p>
-    <p>${esc(error)}</p>
-    ${copyError ? `<p role="alert">${t('copyFileFailed')} ${esc(copyError)}</p>` : ''}
+    <p>${esc(storageMessage(error))}</p>
+    ${copyFeedback ? `<p role="alert">${esc(copyFeedback)}</p>` : ''}
     <div class="fn-inline-actions">
       <button type="button" class="fn-button fn-primary" data-action="retry-close">${t('retry')}</button>
+      ${canRebuild(error) ? `<button type="button" class="fn-button" data-action="rebuild-and-close">${t('rebuildAndClose')}</button>` : ''}
       <button type="button" class="fn-button" data-action="copy-and-close">${t('copyAndClose')}</button>
       <button type="button" class="fn-button fn-danger" data-action="discard-and-close">${t('discardAndClose')}</button>
     </div>`, '', null);
@@ -882,14 +1031,20 @@ function showCloseDialog(error, copyError) {
 }
 
 async function attemptClose(mode = 'save') {
-  if (closing) return;
+  if (closing || recoveryBusy) return;
   closing = true;
   root.inert = true;
   dialog.inert = true;
   try {
     if (mode === 'save') await flushSave();
+    if (mode === 'rebuild') await rebuildCurrent();
     if (mode === 'copy') {
-      const saved = await invoke('save_copy', { document: documentSnapshot(), title: t('saveCopy') });
+      const local = new Date();
+      const stamp = new Date(local.valueOf() - local.getTimezoneOffset() * 60000)
+        .toISOString().slice(0, 19).replace(/[T:]/g, '-');
+      const saved = await invoke('save_copy', {
+        document: documentSnapshot(), title: t('saveCopy'), suggestedName: 'ZH便签-副本-' + stamp + '.json',
+      });
       if (!saved) return;
     }
     clearTimeout(saveTimer);
@@ -925,6 +1080,6 @@ async function startApp() {
 }
 
 void startApp().catch((error) => {
-  pane.textContent = `${t('loadFailed')} ${error}`;
+  showLoadError(error);
   if (desktop) void invoke('show_main').catch(() => {});
 });

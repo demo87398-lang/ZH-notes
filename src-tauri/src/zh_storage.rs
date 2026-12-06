@@ -9,14 +9,16 @@ use std::{
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+#[path = "zh_backups.rs"]
+mod backups;
+#[path = "zh_recovery.rs"]
+pub(crate) mod recovery;
+
 const SCHEMA_VERSION: u32 = 1;
 const DOCUMENT_FILE: &str = "笔记.json";
 const VIEW_FILE: &str = "界面.json";
-const BACKUP_DIRECTORY: &str = "备份";
-const BACKUP_INTERVAL_MS: u64 = 60 * 60 * 1000;
-const BACKUP_LIMIT: usize = 8;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Group {
     id: String,
@@ -25,7 +27,7 @@ struct Group {
     open: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Note {
     id: String,
@@ -34,7 +36,7 @@ struct Note {
     blocks: Vec<Block>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 struct Block {
     id: String,
     #[serde(default)]
@@ -44,13 +46,13 @@ struct Block {
     collapsed: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 struct IndexedNote {
     index: usize,
     note: Note,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum DeletedItem {
     Block { index: usize, note_id: String, note_name: String, block: Block },
@@ -58,7 +60,7 @@ enum DeletedItem {
     Group { index: usize, group: Group, notes: Vec<IndexedNote> },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct TrashEntry {
     id: String,
@@ -103,25 +105,68 @@ impl Default for Document {
 
 pub(crate) struct Storage {
     pub(crate) directory: PathBuf,
-    write: Mutex<()>,
+    write: Mutex<StorageState>,
+}
+
+#[derive(Default)]
+struct StorageState {
+    has_primary: bool,
+    preview: Option<recovery::PreparedRecovery>,
+    next_token: u64,
 }
 
 impl Storage {
     pub(crate) fn new(directory: PathBuf) -> Self {
-        Self { directory, write: Mutex::new(()) }
+        Self { directory, write: Mutex::new(StorageState::default()) }
     }
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct LoadedDocument {
     document: Document,
     view: ViewState,
     directory: PathBuf,
+    backup_warning: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SaveReport {
+    backup_warning: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct StorageError {
+    code: &'static str,
+}
+
+impl StorageError {
+    fn new(code: &'static str) -> Self {
+        Self { code }
+    }
+}
+
+impl From<io::Error> for StorageError {
+    fn from(error: io::Error) -> Self {
+        Self::new(match error.kind() {
+            io::ErrorKind::PermissionDenied => "ioPermission",
+            io::ErrorKind::StorageFull => "ioFull",
+            io::ErrorKind::AlreadyExists => "fileExists",
+            io::ErrorKind::NotFound => "fileMissing",
+            io::ErrorKind::InvalidData => "invalidDocument",
+            io::ErrorKind::Unsupported => "incompatibleDocument",
+            _ if matches!(error.raw_os_error(), Some(32 | 33)) => "fileInUse",
+            _ => "fileError",
+        })
+    }
 }
 
 fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     match File::open(path) {
-        Ok(file) => serde_json::from_reader(BufReader::new(file)).map(Some).map_err(io::Error::other),
+        Ok(file) => serde_json::from_reader(BufReader::new(file))
+            .map(Some)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -142,7 +187,11 @@ fn write_adjacent(path: &Path, replace: bool, write: impl FnOnce(&mut File) -> i
 }
 
 pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    write_adjacent(path, true, |file| serde_json::to_writer(file, value).map_err(io::Error::other))
+    write_json_file(path, value, true)
+}
+
+fn write_json_file(path: &Path, value: &impl Serialize, replace: bool) -> io::Result<()> {
+    write_adjacent(path, replace, |file| serde_json::to_writer(file, value).map_err(io::Error::other))
 }
 
 fn read_document(path: &Path) -> io::Result<Option<Document>> {
@@ -155,7 +204,7 @@ fn read_document(path: &Path) -> io::Result<Option<Document>> {
 
 fn validate_document(document: &Document) -> io::Result<()> {
     if document.version != SCHEMA_VERSION {
-        return Err(io::Error::other(format!("Unsupported document version {}", document.version)));
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "Unsupported document version"));
     }
     let mut seen = HashSet::new();
     let mut check_id = |id: &str| {
@@ -163,7 +212,7 @@ fn validate_document(document: &Document) -> io::Result<()> {
             || !id.bytes().all(|symbol| symbol.is_ascii_alphanumeric() || matches!(symbol, b'-' | b'_'))
             || !seen.insert(id.to_owned())
         {
-            return Err(io::Error::other("Invalid or duplicate document ID"));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid or duplicate document ID"));
         }
         Ok(())
     };
@@ -181,7 +230,7 @@ fn validate_document(document: &Document) -> io::Result<()> {
     for note in &document.notes {
         check_note(note, &mut check_id)?;
         if note.group_id.as_deref().is_some_and(|parent| !groups.contains(parent)) {
-            return Err(io::Error::other("A note references a missing category"));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "A note references a missing category"));
         }
     }
     for entry in &document.trash {
@@ -204,139 +253,104 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
-fn backup_path(directory: &Path, timestamp: u64) -> PathBuf {
-    directory.join(BACKUP_DIRECTORY).join(format!("{timestamp}.json"))
-}
-
-fn backup_timestamps(directory: &Path) -> io::Result<Vec<u64>> {
-    let entries = match fs::read_dir(directory.join(BACKUP_DIRECTORY)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let mut timestamps: Vec<u64> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".json")?.parse().ok())
-        .collect();
-    timestamps.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(timestamps)
-}
-
-fn keep_backup(directory: &Path, document: &Document, backups: &[u64], force: bool) -> io::Result<()> {
-    let now = now_ms();
-    let latest = backups.first().copied().unwrap_or_default();
-    if !force && latest != 0 && now.saturating_sub(latest) < BACKUP_INTERVAL_MS {
-        return Ok(());
+fn main_read_error(error: io::Error) -> StorageError {
+    if error.kind() == io::ErrorKind::InvalidData {
+        return StorageError::new("mainCorrupt");
     }
-    let path = backup_path(directory, now.max(latest.saturating_add(1)));
-    write_adjacent(&path, false, |file| serde_json::to_writer(file, document).map_err(io::Error::other))?;
-    for &timestamp in backups.iter().skip(BACKUP_LIMIT - 1) {
-        let _ = fs::remove_file(backup_path(directory, timestamp));
-    }
-    Ok(())
+    error.into()
 }
 
 async fn with_storage<T: Send + 'static>(
     app: AppHandle,
-    operation: impl FnOnce(&Path) -> io::Result<T> + Send + 'static,
-) -> Result<T, String> {
+    operation: impl FnOnce(&Path, &mut StorageState) -> Result<T, StorageError> + Send + 'static,
+) -> Result<T, StorageError> {
     tauri::async_runtime::spawn_blocking(move || {
         let storage = app.state::<Storage>();
-        let _write = storage.write.lock().map_err(|error| error.to_string())?;
-        operation(&storage.directory).map_err(|error| error.to_string())
-    }).await.map_err(|error| error.to_string())?
+        let mut state = storage.write.lock().map_err(|_| StorageError::new("fileError"))?;
+        operation(&storage.directory, &mut state)
+    }).await.map_err(|_| StorageError::new("fileError"))?
 }
 
 #[tauri::command]
-pub(crate) async fn load_document(app: AppHandle) -> Result<LoadedDocument, String> {
-    with_storage(app, |directory| {
-        let mut document = match read_document(&directory.join(DOCUMENT_FILE))? {
+pub(crate) async fn load_document(app: AppHandle) -> Result<LoadedDocument, StorageError> {
+    with_storage(app, |directory, state| {
+        let (mut document, backup_warning) = match read_document(&directory.join(DOCUMENT_FILE)).map_err(main_read_error)? {
             Some(document) => {
-                // Prepare an initial recovery point for notes created by older versions.
-                if let Ok(backups) = backup_timestamps(directory) {
-                    if backups.is_empty() {
-                        let _ = keep_backup(directory, &document, &backups, false);
-                    }
-                }
-                document
+                state.has_primary = true;
+                let backup_warning = match backups::list(directory) {
+                    Ok(files) if files.is_empty() => backups::keep(directory, &document, false).is_err(),
+                    Ok(_) => false,
+                    Err(_) => true,
+                };
+                (document, backup_warning)
             }
-            None if backup_timestamps(directory)?.is_empty() => Document::default(),
-            None => return Err(io::Error::other("The main notes file is missing")),
+            None => {
+                if state.has_primary || !backups::list(directory)
+                    .map_err(|_| StorageError::new("backupUnavailable"))?.is_empty()
+                {
+                    return Err(StorageError::new("mainMissing"));
+                }
+                (Document::default(), false)
+            }
         };
         let view = read_optional_json(&directory.join(VIEW_FILE)).ok().flatten()
             .or_else(|| document.view.take()).unwrap_or_default();
         document.view = None;
-        Ok(LoadedDocument { document, view, directory: directory.to_path_buf() })
+        Ok(LoadedDocument { document, view, directory: directory.to_path_buf(), backup_warning })
     }).await
 }
 
 #[tauri::command]
-pub(crate) async fn save_document(document: Document, app: AppHandle) -> Result<(), String> {
-    with_storage(app, move |directory| {
+pub(crate) async fn save_document(document: Document, app: AppHandle) -> Result<SaveReport, StorageError> {
+    with_storage(app, move |directory, state| {
         validate_document(&document)?;
         let path = directory.join(DOCUMENT_FILE);
-        let previous = read_document(&path)?;
-        let backups = backup_timestamps(directory)?;
-        if previous.is_none() && !backups.is_empty() {
-            return Err(io::Error::other("The main notes file is missing"));
+        let previous = read_document(&path).map_err(main_read_error)?;
+        if previous.is_none() && (state.has_primary || backups::list(directory).is_ok_and(|files| !files.is_empty())) {
+            return Err(StorageError::new("mainMissing"));
         }
-        if let Some(previous) = &previous {
-            keep_backup(directory, previous, &backups, false)?;
-        }
-        write_json(&path, &document)?;
-        if previous.is_none() {
-            keep_backup(directory, &document, &backups, false)?;
-        }
-        Ok(())
+        write_json_file(&path, &document, previous.is_some())?;
+        state.has_primary = true;
+        let backup_source = previous.as_ref().unwrap_or(&document);
+        let backup_warning = backups::keep(directory, backup_source, false).is_err();
+        Ok(SaveReport { backup_warning })
     }).await
 }
 
 #[tauri::command]
-pub(crate) async fn save_view(view: ViewState, app: AppHandle) -> Result<(), String> {
-    with_storage(app, move |directory| write_json(&directory.join(VIEW_FILE), &view)).await
+pub(crate) async fn save_view(view: ViewState, app: AppHandle) -> Result<(), StorageError> {
+    with_storage(app, move |directory, _| Ok(write_json(&directory.join(VIEW_FILE), &view)?)).await
 }
 
 #[tauri::command]
-pub(crate) async fn list_backups(app: AppHandle) -> Result<Vec<u64>, String> {
-    with_storage(app, |directory| {
-        Ok(backup_timestamps(directory)?.into_iter().filter(|&timestamp| {
-            matches!(read_document(&backup_path(directory, timestamp)), Ok(Some(_)))
-        }).collect())
-    }).await
-}
-
-#[tauri::command]
-pub(crate) async fn restore_backup(timestamp: u64, app: AppHandle) -> Result<(), String> {
-    with_storage(app, move |directory| {
-        let document = read_document(&backup_path(directory, timestamp))?
-            .ok_or_else(|| io::Error::other("Backup not found"))?;
-        let path = directory.join(DOCUMENT_FILE);
-        match read_document(&path) {
-            Ok(Some(previous)) => keep_backup(directory, &previous, &backup_timestamps(directory)?, true)?,
-            Ok(None) => {}
-            Err(_) => {
-                let mut broken = File::open(&path)?;
-                let archived = directory.join(format!("笔记-损坏-{}.json", now_ms()));
-                write_adjacent(&archived, false, |file| io::copy(&mut broken, file).map(|_| ()))?;
-            }
-        }
-        write_json(&path, &document)
+pub(crate) async fn list_backups(app: AppHandle) -> Result<Vec<u64>, StorageError> {
+    with_storage(app, |directory, _| {
+        let files = backups::list(directory).map_err(|_| StorageError::new("backupUnavailable"))?;
+        Ok(files.into_iter().filter(|backup| {
+            matches!(backups::read_snapshot(&backup.path), Ok(Some(_)))
+        }).map(|backup| backup.timestamp).collect())
     }).await
 }
 
 #[cfg(windows)]
-fn choose_copy_path(owner: usize, title: &str) -> io::Result<Option<PathBuf>> {
+fn choose_json_path(owner: usize, title: &str, suggested: Option<&str>) -> io::Result<Option<PathBuf>> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::UI::Controls::Dialogs::{
-        CommDlgExtendedError, GetSaveFileNameW, OPENFILENAMEW, OFN_EXPLORER, OFN_NOCHANGEDIR,
-        OFN_PATHMUSTEXIST,
+        CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OPENFILENAMEW,
+        OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
     };
     let mut buffer = vec![0u16; 32768];
-    let filename: Vec<u16> = "ZH便签-副本.json".encode_utf16().collect();
-    buffer[..filename.len()].copy_from_slice(&filename);
+    if let Some(name) = suggested {
+        for (target, unit) in buffer.iter_mut().take(255).zip(name.encode_utf16()) {
+            *target = unit;
+        }
+    }
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
-    let filter: Vec<u16> = "JSON (*.json)\0*.json\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = if suggested.is_some() {
+        "JSON (*.json)\0*.json\0\0"
+    } else {
+        "JSON (*.json; *.json.gz)\0*.json;*.json.gz\0\0"
+    }.encode_utf16().collect();
     let extension: Vec<u16> = "json\0".encode_utf16().collect();
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -346,10 +360,14 @@ fn choose_copy_path(owner: usize, title: &str) -> io::Result<Option<PathBuf>> {
         lpstrTitle: title.as_ptr(),
         lpstrFilter: filter.as_ptr(),
         lpstrDefExt: extension.as_ptr(),
-        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST,
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST
+            | if suggested.is_some() { 0 } else { OFN_FILEMUSTEXIST },
         ..Default::default()
     };
-    if unsafe { GetSaveFileNameW(&mut dialog) } != 0 {
+    let accepted = unsafe {
+        if suggested.is_some() { GetSaveFileNameW(&mut dialog) } else { GetOpenFileNameW(&mut dialog) }
+    };
+    if accepted != 0 {
         let end = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
         return Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..end]))));
     }
@@ -358,23 +376,22 @@ fn choose_copy_path(owner: usize, title: &str) -> io::Result<Option<PathBuf>> {
 }
 
 #[tauri::command]
-pub(crate) async fn save_copy(document: Document, title: String, window: WebviewWindow) -> Result<bool, String> {
+pub(crate) async fn save_copy(
+    document: Document, title: String, suggested_name: String, window: WebviewWindow,
+) -> Result<bool, StorageError> {
     #[cfg(windows)]
     {
-        let owner = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
+        let owner = window.hwnd().map_err(|_| StorageError::new("fileError"))?.0 as usize;
         tauri::async_runtime::spawn_blocking(move || {
-            let save = || -> io::Result<bool> {
-                validate_document(&document)?;
-                let Some(path) = choose_copy_path(owner, &title)? else { return Ok(false); };
-                write_adjacent(&path, false, |file| serde_json::to_writer(file, &document).map_err(io::Error::other))?;
-                Ok(true)
-            };
-            save().map_err(|error| error.to_string())
-        }).await.map_err(|error| error.to_string())?
+            validate_document(&document)?;
+            let Some(path) = choose_json_path(owner, &title, Some(&suggested_name))? else { return Ok(false); };
+            write_json_file(&path, &document, false)?;
+            Ok(true)
+        }).await.map_err(|_| StorageError::new("fileError"))?
     }
     #[cfg(not(windows))]
     {
-        let _ = (document, title, window);
-        Err("Saving a copy is available on Windows".into())
+        let _ = (document, title, suggested_name, window);
+        Err(StorageError::new("fileError"))
     }
 }
