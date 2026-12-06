@@ -6,6 +6,7 @@ fn main() {
         .expect("tauri.conf.json must have a \"version\" string field");
     println!("cargo:rustc-env=TAURI_CONF_VERSION={version}");
     println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=../web");
 
     tauri_build::build()
 }

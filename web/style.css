@@ -2,8 +2,10 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
 
 #zh-notes {
     --fn-edge: #333b34;
-    --fn-quiet: #a0aca2;
-    --fn-ink: #e6ebe4;
+    --fn-quiet: #a5a399;
+    --fn-ink: #dad6cd;
+    --fn-reading: #b8b4ab;
+    --fn-reading-font: 14px/1.85 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
     --fn-green: #a8d4ad;
     --fn-select: #293c30;
     --fn-panel: #1c211d;
@@ -71,19 +73,19 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
   #zh-notes .fn-independent { margin-top: 17px; border-top: 1px solid #2b342c; padding-top: 14px; }
   #zh-notes .fn-tree ul { list-style: none; padding: 0; }
   #zh-notes .fn-tree li + li { margin-top: 3px; }
-  #zh-notes .fn-group { color: #d8e2d8; font-size: 15px; min-height: 36px; }
+  #zh-notes .fn-group { color: #cdd4ca; font-size: 15px; min-height: 36px; }
   #zh-notes .fn-group[aria-expanded="true"] { color: var(--fn-green); }
   #zh-notes .fn-group .fn-caret { width: 13px; height: 13px; flex-basis: 13px; }
   #zh-notes .fn-group[aria-expanded="true"] .fn-caret { transform: rotate(90deg); }
   #zh-notes ul.fn-children { margin: 4px 0 6px 16px; border-left: 1px solid #344136; padding-left: 7px; }
   #zh-notes .fn-note { align-items: flex-start; padding-block: 7px; }
   #zh-notes .fn-note :is([data-lucide], .lucide) { margin-top: 3px; color: var(--fn-quiet); }
-  #zh-notes .fn-note[aria-current="page"] { border-color: #3b5743; background: var(--fn-select); color: #d5efd5; }
+  #zh-notes .fn-note[aria-current="page"] { border-color: #3b5743; background: var(--fn-select); color: #cdddc9; }
   #zh-notes .fn-note-meta { min-width: 0; display: block; }
   #zh-notes .fn-name { display: block; min-width: 0; overflow-wrap: anywhere; font-weight: 560; }
   #zh-notes .fn-note-excerpt {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-    margin-top: 3px; color: #aab7aa; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+    margin-top: 3px; color: #a9ad9f; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
   }
   #zh-notes .fn-workspace {
     overflow: auto; min-width: 0; min-height: 0; padding: 24px clamp(13px, 3.2vw, 32px) 29px;
@@ -111,15 +113,15 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
   #zh-notes .fn-block-controls, #zh-notes .fn-history { display: flex; gap: 10px; }
   #zh-notes .fn-history { gap: 5px; margin-inline-start: clamp(7px, 1.1vw, 12px); }
   #zh-notes .fn-block-title { margin-inline-end: clamp(12px, 2.35vw, 24px); font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-  #zh-notes .fn-subtle { border-color: transparent; background: transparent; color: #adbbae; min-height: 28px; padding-inline: 5px; }
+  #zh-notes .fn-subtle { border-color: transparent; background: transparent; color: #afb0a3; min-height: 28px; padding-inline: 5px; }
   #zh-notes .fn-subtle:hover { background: #374439; color: #eff6ee; }
-  #zh-notes .fn-subtle:disabled { background: transparent; border-color: transparent; color: #adbbae; }
+  #zh-notes .fn-subtle:disabled { background: transparent; border-color: transparent; color: #afb0a3; }
   #zh-notes .fn-history button:disabled { opacity: .65; }
-  #zh-notes .fn-copy { background: #303e33; border-color: #4a604e; color: #ddf0dd; margin-left: auto; }
+  #zh-notes .fn-copy { background: #303e33; border-color: #4a604e; color: #d0e2cf; margin-left: auto; }
   #zh-notes .fn-copy[data-copied="true"] { color: #c6eccc; }
   #zh-notes .fn-text {
-    padding: 12px 15px 15px; color: #dbe4da; white-space: pre-wrap; overflow-wrap: anywhere;
-    font: 14px/1.75 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    padding: 12px 15px 15px; color: var(--fn-reading); white-space: pre-wrap; overflow-wrap: anywhere;
+    font: var(--fn-reading-font);
   }
   #zh-notes .fn-text[data-collapsed="true"] {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -132,6 +134,7 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     width: 100%; min-width: 0; border: 1px solid #526052; background: #1b221c; border-radius: 6px;
     color: var(--fn-ink); padding: 7px 9px;
   }
+  #zh-notes .fn-edit-fields textarea { color: var(--fn-reading); font: var(--fn-reading-font); }
   #zh-notes textarea { resize: vertical; }
   #zh-notes .fn-menu {
     position: absolute; z-index: 5; min-width: 155px; max-width: calc(100% - 12px); padding: 4px;
