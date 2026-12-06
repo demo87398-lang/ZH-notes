@@ -8,10 +8,6 @@ on:
         required: false
         default: false
         type: boolean
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
-  issue_comment:
-    types: [created]
 
 env:
   CARGO_TERM_COLOR: always

@@ -1,78 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod zh_storage;
+
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashSet,
-    fs::{self, File},
-    io::{self, BufReader},
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{fs, io, path::{Path, PathBuf}};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use zh_storage::{read_json, write_json, Storage};
 
-const SCHEMA_VERSION: u32 = 1;
-const DOCUMENT_FILE: &str = "笔记.json";
 const WINDOW_FILE: &str = "窗口.json";
 const TEST_DIRECTORY: &str = "ZH_NOTES_TEST_DATA_DIR";
 const HIDDEN_TEST: &str = "ZH_NOTES_TEST_HIDDEN";
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Group {
-    id: String,
-    name: String,
-    #[serde(default)]
-    open: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Note {
-    id: String,
-    group_id: Option<String>,
-    name: String,
-    blocks: Vec<Block>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Block {
-    id: String,
-    #[serde(default)]
-    title: String,
-    text: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    collapsed: bool,
-}
-
-#[derive(Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-struct ViewState {
-    selected_id: Option<String>,
-    language: Option<String>,
-    content_scroll: f64,
-    tree_scroll: f64,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Document {
-    version: u32,
-    groups: Vec<Group>,
-    notes: Vec<Note>,
-    #[serde(default)]
-    view: ViewState,
-}
-
-impl Default for Document {
-    fn default() -> Self {
-        Self {
-            version: SCHEMA_VERSION,
-            groups: Vec::new(),
-            notes: Vec::new(),
-            view: ViewState::default(),
-        }
-    }
-}
 
 #[derive(Default, Deserialize, Serialize)]
 struct Placement {
@@ -86,74 +24,6 @@ struct WindowRect {
     y: i32,
     width: u32,
     height: u32,
-}
-
-struct Storage {
-    directory: PathBuf,
-    write: Mutex<()>,
-}
-
-#[derive(Serialize)]
-struct LoadedDocument {
-    document: Document,
-    directory: PathBuf,
-}
-
-fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
-    match File::open(path) {
-        Ok(file) => serde_json::from_reader(BufReader::new(file)).map_err(io::Error::other),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
-        Err(error) => Err(error),
-    }
-}
-
-// Write beside the destination so an interrupted save leaves the previous document readable.
-fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let directory = path.parent().ok_or_else(|| io::Error::other("invalid data directory"))?;
-    fs::create_dir_all(directory)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(temporary.as_file_mut(), value).map_err(io::Error::other)?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
-}
-
-fn validate_document(document: &Document) -> Result<(), String> {
-    if document.version != SCHEMA_VERSION {
-        return Err(format!("Unsupported document version {}", document.version));
-    }
-    let mut seen = HashSet::new();
-    for id in document.groups.iter().map(|group| &group.id)
-        .chain(document.notes.iter().map(|note| &note.id))
-        .chain(document.notes.iter().flat_map(|note| note.blocks.iter().map(|block| &block.id)))
-    {
-        if id.is_empty() || id.len() > 100
-            || !id.bytes().all(|symbol| symbol.is_ascii_alphanumeric() || matches!(symbol, b'-' | b'_'))
-            || !seen.insert(id)
-        {
-            return Err("Invalid or duplicate document ID".into());
-        }
-    }
-    let groups: HashSet<_> = document.groups.iter().map(|group| group.id.as_str()).collect();
-    if document.notes.iter().filter_map(|note| note.group_id.as_deref()).any(|parent| !groups.contains(parent)) {
-        return Err("A note references a missing category".into());
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn load_document(storage: State<'_, Storage>) -> Result<LoadedDocument, String> {
-    let document = read_json(&storage.directory.join(DOCUMENT_FILE))
-        .map_err(|error| error.to_string())?;
-    validate_document(&document)?;
-    Ok(LoadedDocument { document, directory: storage.directory.clone() })
-}
-
-#[tauri::command]
-fn save_document(document: Document, storage: State<'_, Storage>) -> Result<(), String> {
-    validate_document(&document)?;
-    let _write = storage.write.lock().map_err(|error| error.to_string())?;
-    write_json(&storage.directory.join(DOCUMENT_FILE), &document).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -249,11 +119,13 @@ fn main() {
             let window = app.get_webview_window("main")
                 .ok_or_else(|| io::Error::other("missing main window"))?;
             restore_window(&window, &directory);
-            app.manage(Storage { directory, write: Mutex::new(()) });
+            app.manage(Storage::new(directory));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            load_document, save_document, open_data_directory, copy_text, show_main, exit_after_save
+            zh_storage::load_document, zh_storage::save_document, zh_storage::save_view,
+            zh_storage::list_backups, zh_storage::restore_backup, zh_storage::save_copy,
+            open_data_directory, copy_text, show_main, exit_after_save
         ])
         .run(tauri::generate_context!())
         .expect("ZH便签 failed to start");

@@ -7,7 +7,7 @@
   font-family: "HarmonyOS Sans SC";
   src: url("fonts/HarmonyOS_Sans_SC.ttf") format("truetype");
   font-weight: 40 900;
-  font-display: block;
+  font-display: swap;
 }
 
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #1a1917; } /* ← 花笺 cloud */
@@ -32,7 +32,8 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     --fn-quiet: var(--hj-ink-ghost);          /* ← 花笺 */
     --fn-ink: var(--hj-ink);                  /* ← 花笺 */
     --fn-reading: var(--hj-ink-soft);         /* ← 花笺 正文 */
-    --fn-reading-font: 14px/1.9 var(--hj-font); /* ← 花笺 编辑区：14px、行距 1.9 */
+    --fn-reading-size: 14px;
+    --fn-reading-font: var(--fn-reading-size)/1.9 var(--hj-font);
     --fn-green: var(--hj-bamboo);             /* ← 花笺 竹绿 */
     --fn-select: #1c2920;                     /* ← 花笺 bamboo-mist/70 */
     --fn-panel: #1c1a19;                      /* ← 花笺 编辑区底 paper/20 */
@@ -173,7 +174,10 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
   }
   #zh-notes :is(.fn-edit-fields, .fn-dialog) :is(input, textarea, select):focus { border-color: color-mix(in srgb, var(--hj-bamboo) 35%, transparent); } /* ← 花笺 */
   #zh-notes :is(input, textarea)::placeholder { color: color-mix(in srgb, var(--hj-ink-ghost) 60%, transparent); } /* ← 花笺 */
-  #zh-notes .fn-edit-fields textarea { color: var(--fn-reading); font: var(--fn-reading-font); }
+  #zh-notes .fn-edit-fields textarea {
+    color: var(--fn-reading); font: var(--fn-reading-font);
+    field-sizing: content; min-height: 4.5em; resize: none; overflow: hidden; overflow-wrap: anywhere;
+  }
   #zh-notes textarea { resize: vertical; }
   #zh-notes .fn-menu {
     position: absolute; z-index: 5; min-width: 155px; max-width: calc(100% - 12px); padding: 4px;
@@ -182,23 +186,36 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
     font-size: 12px; color: var(--hj-ink-soft); /* ← 花笺 菜单 12px */
   }
   #zh-notes .fn-menu button:hover { background: color-mix(in srgb, var(--hj-bamboo-mist) 60%, transparent); color: var(--hj-bamboo); } /* ← 花笺 */
-  #zh-notes .fn-menu .fn-danger { color: #f87171; } /* ← 花笺 red-400 */
-  #zh-notes .fn-menu .fn-danger:hover { background: rgba(220, 38, 38, .15); color: #f87171; } /* ← 花笺 */
+  #zh-notes button.fn-danger { color: #f87171; }
+  #zh-notes button.fn-danger:hover { background: rgba(220, 38, 38, .15); }
   #zh-notes .fn-dialog {
-    width: min(390px, calc(100% - 24px)); color: var(--fn-ink); background: var(--hj-paper); border: 1px solid color-mix(in srgb, var(--hj-paper-deep) 70%, transparent); /* ← 花笺 */
+    width: min(485px, calc(100% - 24px)); max-height: calc(100% - 24px);
+    color: var(--fn-ink); background: var(--hj-paper); border: 1px solid color-mix(in srgb, var(--hj-paper-deep) 70%, transparent);
     border-radius: 10px; padding: 18px; box-shadow: 0 14px 32px rgba(0, 0, 0, .5); /* ← 花笺 */
   }
   #zh-notes .fn-dialog::backdrop { background: rgba(10, 9, 8, .6); } /* ← 花笺 */
   #zh-notes .fn-dialog h2 { font-size: 16px; font-weight: 700; margin-bottom: 12px; } /* ← 花笺 */
   #zh-notes .fn-dialog-fields { display: grid; gap: 8px; }
-  #zh-notes .fn-open-data { justify-self: start; }
+  #zh-notes .fn-inline-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  #zh-notes .fn-trash-list { list-style: none; margin: 0; padding: 0; }
+  #zh-notes .fn-trash-list li {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 7px 0; border-bottom: 1px solid var(--hj-paper-deep);
+  }
+  #zh-notes .fn-trash-list li > div { display: grid; gap: 3px; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+  #zh-notes .fn-trash-list li span { color: var(--hj-ink-ghost); font-size: 11px; }
   #zh-notes .fn-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
   #zh-notes .fn-announcement { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; padding: 0; overflow: hidden; }
-  #zh-notes .fn-save-error {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    position: absolute; right: 12px; bottom: 12px; z-index: 6; max-width: calc(100% - 24px);
-    color: #f87171; background: #2b1d1b; border: 1px solid rgba(220, 38, 38, .3); border-radius: 7px; padding: 8px 11px; /* ← 花笺 */
+  #zh-notes .fn-notices {
+    display: grid; justify-items: end; gap: 6px; position: absolute; right: 12px; bottom: 12px;
+    z-index: 6; max-width: calc(100% - 24px); pointer-events: none;
   }
+  #zh-notes :is(.fn-notice, .fn-save-error) {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; pointer-events: auto;
+    border-radius: 7px; padding: 8px 11px;
+  }
+  #zh-notes .fn-notice { background: var(--hj-paper); border: 1px solid var(--hj-paper-deep); color: var(--fn-ink); }
+  #zh-notes .fn-save-error { color: #f87171; background: #2b1d1b; border: 1px solid rgba(220, 38, 38, .3); }
   @media (max-width: 550px) {
     #zh-notes .fn-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 41%) minmax(0, 1fr); }
     #zh-notes .fn-sidebar { border-right: 0; border-bottom: 1px solid var(--fn-edge); }

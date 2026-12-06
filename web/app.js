@@ -11,6 +11,7 @@ const submit = dialog.querySelector('[data-action="confirm-dialog"]');
 const cancel = dialog.querySelector('[data-action="cancel-dialog"]');
 const announcement = root.querySelector('.fn-announcement');
 const saveError = root.querySelector('.fn-save-error');
+const notice = root.querySelector('.fn-notice');
 const desktop = window.__TAURI__;
 const invoke = (command, args) => desktop.core.invoke(command, args);
 const { t, setLanguage, getLanguage } = createLocale();
@@ -18,6 +19,7 @@ let selectedId = null;
 let activeEdit = null;
 let menuTarget = null;
 let dialogAction = null;
+let dialogCancelAction = null;
 const sessionHistory = new Map();
 const historyEntries = [];
 let historyUnits = 0;
@@ -27,17 +29,26 @@ let revision = 0;
 let savedRevision = 0;
 let saveTimer;
 let pendingSave;
+let viewTimer;
+let pendingView;
+let savedView;
+let closeError;
 let closing = false;
 let renderedNoteId = null;
+let noticeTimer;
+let fontSize = 14;
 
 const groups = [];
 const notes = [];
+const trash = [];
+const draftBlocks = new Set();
 
 const esc = (text) => String(text).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const icon = (name, extra = '') => `<i data-lucide="${name}" class="${extra}" aria-hidden="true"></i>`;
 const selectedNote = () => notes.find((note) => note.id === selectedId);
 const blockForCard = (card) => selectedNote().blocks.find((block) => block.id === card.dataset.id);
 const newId = () => crypto.randomUUID();
+const isEmptyBlock = (block) => !block.title.trim() && !block.text.trim();
 
 function translateShell() {
   document.documentElement.lang = getLanguage();
@@ -58,14 +69,50 @@ function queueSave() {
   saveTimer = setTimeout(() => { void flushSave().catch(() => {}); }, 320);
 }
 
+function viewState() {
+  return {
+    selectedId, language: getLanguage(), fontSize,
+    contentScroll: pane.scrollTop, treeScroll: tree.scrollTop,
+    openGroups: Object.fromEntries(groups.map((group) => [group.id, group.open])),
+  };
+}
+
+function documentSnapshot() {
+  const savedNotes = draftBlocks.size ? notes.map((note) => ({
+    ...note,
+    blocks: note.blocks.filter((block) => !draftBlocks.has(block.id) || !isEmptyBlock(block)),
+  })) : notes;
+  return { version: 1, groups, notes: savedNotes, trash, view: viewState() };
+}
+
+function queueView() {
+  if (!storageReady) return;
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(() => { void flushView().catch(() => {}); }, 650);
+}
+
+function flushView() {
+  clearTimeout(viewTimer);
+  if (!storageReady) return Promise.resolve();
+  if (!pendingView) {
+    pendingView = (async () => {
+      let view = viewState();
+      let serialized = JSON.stringify(view);
+      while (savedView !== serialized) {
+        await invoke('save_view', { view });
+        savedView = serialized;
+        view = viewState();
+        serialized = JSON.stringify(view);
+      }
+    })().finally(() => { pendingView = null; });
+  }
+  return pendingView;
+}
+
 async function saveChanges() {
   while (savedRevision !== revision) {
     const targetRevision = revision;
-    const document = {
-      version: 1, groups, notes,
-      view: { selectedId, language: getLanguage(), contentScroll: pane.scrollTop, treeScroll: tree.scrollTop },
-    };
-    await invoke('save_document', { document });
+    await invoke('save_document', { document: documentSnapshot() });
     savedRevision = targetRevision;
   }
   saveError.hidden = true;
@@ -90,18 +137,26 @@ async function initialize() {
     const data = loaded.document;
     groups.splice(0, groups.length, ...data.groups);
     notes.splice(0, notes.length, ...data.notes);
-    selectedId = data.view.selectedId;
-    setLanguage(data.view.language);
+    trash.splice(0, trash.length, ...data.trash);
+    const { view } = loaded;
+    for (const group of groups) {
+      if (Object.hasOwn(view.openGroups, group.id)) group.open = view.openGroups[group.id];
+    }
+    selectedId = view.selectedId;
+    setLanguage(view.language);
+    fontSize = Math.min(24, Math.max(12, view.fontSize ?? 14));
+    root.style.setProperty('--fn-reading-size', fontSize + 'px');
     recoverSelection();
     storageReady = true;
     translateShell();
     root.querySelectorAll('.fn-create button, [data-action="settings"]').forEach((button) => { button.disabled = false; });
     render();
-    pane.scrollTop = data.view.contentScroll || 0;
-    tree.scrollTop = data.view.treeScroll || 0;
+    pane.scrollTop = view.contentScroll || 0;
+    tree.scrollTop = view.treeScroll || 0;
   } catch (error) {
+    storageReady = false;
     root.querySelectorAll('.fn-create button, [data-action="settings"]').forEach((button) => { button.disabled = true; });
-    pane.innerHTML = `<p class="fn-empty">${t('loadFailed')} ${esc(error)}</p><button type="button" class="fn-button" data-action="retry-load">${t('retry')}</button>`;
+    showLoadError(error);
   }
   await invoke('show_main').catch((error) => { console.error(error); });
 }
@@ -149,6 +204,7 @@ function renderTree() {
 
 function blockCard(block) {
   const editing = block.id === activeEdit?.blockId;
+  const history = sessionHistory.get(block.id);
   const editControl = editing
     ? `<button type="button" class="fn-button fn-subtle" data-action="finish">${t('finish')}</button>`
     : `<button type="button" class="fn-button fn-subtle" data-action="collapse" aria-expanded="${!block.collapsed}">${t(block.collapsed ? 'expand' : 'collapse')}</button>
@@ -157,16 +213,30 @@ function blockCard(block) {
     <header class="fn-block-bar"><div class="fn-block-left">
       ${block.title ? `<h2 class="fn-block-title">${esc(block.title)}</h2>` : ''}
       <div class="fn-block-controls">${editControl}</div>
-      ${editing ? `<div class="fn-history">
-        <button type="button" class="fn-button fn-subtle" data-action="redo"${activeEdit.redo.length ? '' : ' disabled'}>${t('redo')}</button>
-        <button type="button" class="fn-button fn-subtle" data-action="undo"${activeEdit.undo.length ? '' : ' disabled'}>${t('undo')}</button>
+       ${editing || history?.undo.length || history?.redo.length ? `<div class="fn-history">
+        <button type="button" class="fn-button fn-subtle" data-action="redo"${history?.redo.length ? '' : ' disabled'}>${t('redo')}</button>
+        <button type="button" class="fn-button fn-subtle" data-action="undo"${history?.undo.length ? '' : ' disabled'}>${t('undo')}</button>
       </div>` : ''}
     </div><button type="button" class="fn-button fn-copy" data-action="copy"${block.text.length ? '' : ' disabled'}>${icon('copy')}<span>${t('copy')}</span></button></header>
     ${editing ? `<div class="fn-edit-fields">
       <input type="text" data-field="title" aria-label="${t('title')}" placeholder="${t('title')}" value="${esc(block.title)}">
-      <textarea data-field="text" rows="6" aria-label="${t('body')}" placeholder="${t('input')}"></textarea>
+       <textarea data-field="text" rows="3" aria-label="${t('body')}" placeholder="${t('input')}"></textarea>
     </div>` : `<pre class="fn-text" data-collapsed="${!!block.collapsed}"><span>${esc(block.text)}</span></pre>`}
   </article>`;
+}
+
+function updateBlockLayout() {
+  const editor = pane.querySelector('.fn-edit-fields textarea');
+  if (editor && !CSS.supports('field-sizing', 'content')) {
+    editor.style.height = 'auto';
+    editor.style.height = editor.scrollHeight + editor.offsetHeight - editor.clientHeight + 'px';
+  }
+  for (const text of pane.querySelectorAll('.fn-text')) {
+    const style = getComputedStyle(text);
+    const contentHeight = text.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    text.closest('.fn-block').querySelector('[data-action="collapse"]').hidden =
+      contentHeight <= 6 * parseFloat(style.lineHeight) + 1;
+  }
 }
 
 function renderPane() {
@@ -186,6 +256,7 @@ function renderPane() {
     const textarea = pane.querySelector('textarea[data-field="text"]');
     if (textarea) textarea.value = note.blocks.find((block) => block.id === activeEdit.blockId).text;
   }
+  updateBlockLayout();
   pane.scrollTop = scroll;
 }
 
@@ -199,24 +270,37 @@ function focusAction(scope, id, action) {
 }
 
 function startEditing(block) {
+  if (activeEdit?.blockId !== block.id) finishEditing();
   activeEdit = sessionHistory.get(block.id) ?? { blockId: block.id, undo: [], redo: [], batch: null };
   activeEdit.batch = null;
-  block.collapsed = false;
   renderPane();
   pane.querySelector('textarea[data-field="text"]').focus();
 }
 
-function addBlock() {
-  const block = { id: newId(), title: '', text: '' };
-  selectedNote().blocks.push(block);
-  startEditing(block);
-  queueSave();
+function finishEditing() {
+  if (!activeEdit) return;
+  const { blockId } = activeEdit;
+  activeEdit = null;
+  if (!draftBlocks.delete(blockId)) return;
+  const blocks = selectedNote()?.blocks;
+  const index = blocks?.findIndex((block) => block.id === blockId) ?? -1;
+  if (index >= 0 && isEmptyBlock(blocks[index])) {
+    blocks.splice(index, 1);
+    discardBlockHistory(blockId);
+  }
 }
 
-function updateBlockButtons(card, block) {
+function addBlock() {
+  const block = { id: newId(), title: '', text: '' };
+  draftBlocks.add(block.id);
+  selectedNote().blocks.push(block);
+  startEditing(block);
+}
+
+function updateBlockButtons(card, block, history) {
   card.querySelector('[data-action="copy"]').disabled = !block.text.length;
-  card.querySelector('[data-action="undo"]').disabled = !activeEdit.undo.length;
-  card.querySelector('[data-action="redo"]').disabled = !activeEdit.redo.length;
+  card.querySelector('[data-action="undo"]').disabled = !history.undo.length;
+  card.querySelector('[data-action="redo"]').disabled = !history.redo.length;
 }
 
 function remember(stack, field, value) {
@@ -224,9 +308,11 @@ function remember(stack, field, value) {
   stack.push(entry);
   historyEntries.push(entry);
   historyUnits += value.length;
-  // Keep the latest change even when a single edit exceeds the usual history budget.
-  while (historyEntries.length > 128 || (historyEntries.length > 1 && historyUnits > 512 * 1024)) {
-    const oldest = historyEntries.shift();
+  // Preserve the most recent undo and redo for each block until the application exits.
+  while (historyEntries.length > 128 || historyUnits > 512 * 1024) {
+    const index = historyEntries.findIndex((item) => item.stack.length > 1 && item.stack[0] === item);
+    if (index < 0) break;
+    const [oldest] = historyEntries.splice(index, 1);
     oldest.stack.shift();
     historyUnits -= oldest.value.length;
   }
@@ -263,36 +349,55 @@ function recordEdit(card, block, field, event) {
   sessionHistory.set(block.id, activeEdit);
   activeEdit.batch = canGroup ? { field, type, time: now } : null;
   block[field] = value;
-  updateBlockButtons(card, block);
-  if (field === 'text') refreshExcerpt(selectedNote());
+  updateBlockButtons(card, block, activeEdit);
+  if (field === 'text') {
+    refreshExcerpt(selectedNote());
+    if (!CSS.supports('field-sizing', 'content')) updateBlockLayout();
+  }
   queueSave();
 }
 
 function changeHistory(card, block, action) {
-  if (!activeEdit) return;
-  const snapshot = popHistory(activeEdit[action]);
+  const history = sessionHistory.get(block.id);
+  if (!history) return;
+  const snapshot = popHistory(history[action]);
   if (!snapshot) return;
   const reverse = action === 'undo' ? 'redo' : 'undo';
   const { field, value } = snapshot;
-  remember(activeEdit[reverse], field, block[field]);
-  activeEdit.batch = null;
+  remember(history[reverse], field, block[field]);
+  history.batch = null;
   block[field] = value;
-  card.querySelector(`[data-field="${field}"]`).value = value;
-  updateBlockButtons(card, block);
+  const editor = card.querySelector(`[data-field="${field}"]`);
+  if (editor) {
+    editor.value = value;
+    updateBlockButtons(card, block, history);
+    updateBlockLayout();
+  } else {
+    renderPane();
+    const nextAction = history[action].length ? action : reverse;
+    focusAction(pane, block.id, nextAction);
+  }
   announcement.textContent = t(action === 'undo' ? 'undone' : 'redone');
   if (field === 'text') refreshExcerpt(selectedNote());
   queueSave();
 }
 
-function openDialog(title, markup, confirmLabel, action) {
+function openDialog(title, markup, confirmLabel, action, onCancel = null) {
   dialogTitle.textContent = title;
   fields.innerHTML = markup;
   submit.hidden = !confirmLabel;
   submit.textContent = confirmLabel || t('confirm');
   cancel.textContent = t(confirmLabel ? 'cancel' : 'close');
   dialogAction = action;
-  dialog.showModal();
-  fields.querySelector('input, select, textarea')?.focus();
+  dialogCancelAction = onCancel;
+  if (!dialog.open) dialog.showModal();
+  const firstField = fields.querySelector('input, select, textarea, button:not([disabled])');
+  (firstField ?? cancel).focus();
+}
+
+function cancelDialog() {
+  dialog.close();
+  dialogCancelAction?.();
 }
 
 function nameDialog(title, value, action) {
@@ -303,11 +408,11 @@ function nameDialog(title, value, action) {
 function createNote(groupId) {
   nameDialog(t(groupId ? 'newChild' : 'newNote'), '', (name) => {
     if (!name) return false;
+    finishEditing();
     const note = { id: newId(), groupId, name, blocks: [] };
     notes.push(note);
     if (groupId) groups.find((group) => group.id === groupId).open = true;
     selectedId = note.id;
-    activeEdit = null;
     render();
     if (!groupId) addBlock();
     queueSave();
@@ -321,10 +426,96 @@ function confirmDelete(name, content, action) {
 
 function recoverSelection() {
   if (selectedNote()) return;
-  selectedId = notes[0]?.id;
+  selectedId = notes[0]?.id ?? null;
   activeEdit = null;
   const group = groups.find((item) => item.id === selectedNote()?.groupId);
   if (group) group.open = true;
+}
+
+function showNotice(message, trashId) {
+  clearTimeout(noticeTimer);
+  notice.innerHTML = `<span>${esc(message)}</span>${trashId
+    ? `<button type="button" class="fn-button" data-action="restore-trash" data-id="${trashId}">${t('undoDelete')}</button>` : ''}`;
+  notice.hidden = false;
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, trashId ? 10000 : 2500);
+}
+
+function putInTrash(item) {
+  const entry = { id: newId(), deletedAt: Date.now(), ...item };
+  trash.unshift(entry);
+  showNotice(t('movedToTrash'), entry.id);
+}
+
+function restoreTrash(id) {
+  const index = trash.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  const [entry] = trash.splice(index, 1);
+  if (entry.kind === 'group') {
+    groups.splice(entry.index, 0, entry.group);
+    for (const { index, note } of entry.notes) notes.splice(index, 0, note);
+  } else if (entry.kind === 'note') {
+    if (!groups.some((group) => group.id === entry.note.groupId)) entry.note.groupId = null;
+    notes.splice(entry.index, 0, entry.note);
+  } else {
+    let note = notes.find((note) => note.id === entry.noteId);
+    if (!note) {
+      note = { id: newId(), name: entry.noteName, groupId: null, blocks: [] };
+      notes.push(note);
+    }
+    note.blocks.splice(entry.index, 0, entry.block);
+  }
+  recoverSelection();
+  render();
+  queueSave();
+  queueView();
+  showNotice(t('restored'));
+  if (dialog.open) openTrash();
+}
+
+function trashTitle(entry) {
+  if (entry.kind === 'group') return entry.group.name;
+  if (entry.kind === 'note') return entry.note.name;
+  return t('trashBlockName', entry.noteName, entry.block.title || entry.block.text.trim().slice(0, 30) || t('block'));
+}
+
+function trashDate(timestamp) {
+  return new Date(timestamp).toLocaleString(getLanguage());
+}
+
+function openTrash() {
+  const items = trash.map((entry) => `<li>
+    <div><strong>${esc(trashTitle(entry))}</strong>
+    <span>${t(entry.kind)} · ${esc(trashDate(entry.deletedAt))}</span></div>
+    <button type="button" class="fn-button" data-action="restore-trash" data-id="${entry.id}">${t('restore')}</button>
+    <button type="button" class="fn-button fn-danger" data-action="purge-trash" data-id="${entry.id}">${t('purge')}</button>
+  </li>`).join('');
+  openDialog(t('trash'), `${items ? `<ul class="fn-trash-list">${items}</ul>` : `<p>${t('trashEmpty')}</p>`}
+    <div class="fn-inline-actions">
+      <button type="button" class="fn-button" data-action="settings">${t('backToSettings')}</button>
+      ${items ? `<button type="button" class="fn-button fn-danger" data-action="empty-trash">${t('emptyTrash')}</button>` : ''}
+    </div>`, '', null);
+}
+
+function removeTrash(id) {
+  const entry = trash.find((item) => item.id === id);
+  if (id && !entry) return;
+  const title = entry ? t('purge') : t('emptyTrash');
+  openDialog(title, `<p>${esc(entry ? t('purgeConfirm', trashTitle(entry)) : t('emptyTrashConfirm'))}</p>
+    <p>${t('purgeBackupHint')}</p>`, title, () => {
+    const removed = entry ? trash.splice(trash.indexOf(entry), 1) : trash.splice(0);
+    for (const item of removed) {
+      if (item.kind === 'block') discardBlockHistory(item.block.id);
+      const removedNotes = item.kind === 'group' ? item.notes.map(({ note }) => note)
+        : item.kind === 'note' ? [item.note] : [];
+      for (const note of removedNotes) {
+        for (const block of note.blocks) discardBlockHistory(block.id);
+      }
+    }
+    notice.hidden = true;
+    queueSave();
+    openTrash();
+  }, openTrash);
+  cancel.focus();
 }
 
 function showMenu(target, x, y) {
@@ -335,7 +526,11 @@ function showMenu(target, x, y) {
     items = [['child', 'newChild'], ['rename', 'rename'], ['delete', 'delete']];
   } else if (entity === 'note') {
     const note = notes.find((item) => item.id === target.dataset.id);
-    items = note.groupId ? [['rename', 'rename'], ['delete', 'delete']] : [['join', 'join', !groups.length], ['rename', 'rename'], ['delete', 'delete']];
+    items = [
+      ['join', 'moveTo', !note.groupId && !groups.length],
+      ['copy-note', 'copyNote', !note.blocks.some((block) => !isEmptyBlock(block))],
+      ['rename', 'rename'], ['delete', 'delete'],
+    ];
   } else {
     items = [['up', 'up', blockIndex === 0], ['down', 'down', blockIndex === selectedNote().blocks.length - 1], ['delete', 'deleteBlock']];
   }
@@ -358,12 +553,15 @@ function applyMenu(choice) {
   const { context, id } = menuTarget.dataset;
   closeMenu(true);
   if (context === 'block') {
-    const blocks = selectedNote().blocks;
+    const note = selectedNote();
+    const blocks = note.blocks;
     const index = blocks.findIndex((block) => block.id === id);
     if (choice === 'delete') {
       confirmDelete(t('block'), t('confirmDeleteBlock'), () => {
-        blocks.splice(index, 1);
-        discardBlockHistory(id);
+        const [block] = blocks.splice(index, 1);
+        const emptyDraft = draftBlocks.delete(id) && isEmptyBlock(block);
+        if (emptyDraft) discardBlockHistory(id);
+        else putInTrash({ kind: 'block', index, noteId: note.id, noteName: note.name, block });
         if (activeEdit?.blockId === id) activeEdit = null;
         render();
         queueSave();
@@ -382,6 +580,10 @@ function applyMenu(choice) {
   const item = list.find((entry) => entry.id === id);
   if (choice === 'child') {
     createNote(id);
+  } else if (choice === 'copy-note') {
+    const text = item.blocks.filter((block) => !isEmptyBlock(block))
+      .map((block) => [block.title, block.text].filter(Boolean).join('\n')).join('\n\n');
+    void copyText(text, t('copyNote')).then((copied) => { if (copied) showNotice(t('copiedNote')); });
   } else if (choice === 'rename') {
     nameDialog(t('rename'), item.name, (name) => {
       if (!name) return false;
@@ -390,48 +592,57 @@ function applyMenu(choice) {
       queueSave();
     });
   } else if (choice === 'join') {
-    const options = groups.map((group) => `<option value="${group.id}">${esc(group.name)}</option>`).join('');
-    openDialog(t('join'), `<label for="fn-join-select">${t('group')}</label><select id="fn-join-select" name="value">${options}</select>`, t('joinConfirm'), (groupId) => {
+    const options = groups.filter((group) => group.id !== item.groupId)
+      .map((group) => `<option value="${group.id}">${esc(group.name)}</option>`);
+    if (item.groupId) options.unshift(`<option value=":independent">${t('independent')}</option>`);
+    openDialog(t('moveTo'), `<label for="fn-join-select">${t('destination')}</label><select id="fn-join-select" name="value">${options.join('')}</select>`, t('move'), (groupId) => {
       const group = groups.find((entry) => entry.id === groupId);
-      item.groupId = group.id;
-      group.open = true;
-      if (selectedId !== item.id) activeEdit = null;
+      item.groupId = group?.id ?? null;
+      if (group) group.open = true;
+      if (selectedId !== item.id) finishEditing();
       selectedId = item.id;
       render();
       queueSave();
+      queueView();
     });
   } else if (choice === 'delete') {
     const contained = isGroup ? notes.filter((note) => note.groupId === id).length : 0;
     const what = t(isGroup ? 'group' : 'note');
     const content = contained ? t('confirmDeleteGroup', item.name, contained) : t('confirmDelete', item.name);
     confirmDelete(what, content, () => {
-      list.splice(list.indexOf(item), 1);
+      if (isGroup ? selectedNote()?.groupId === id : selectedId === id) finishEditing();
+      const index = list.indexOf(item);
+      list.splice(index, 1);
       if (isGroup) {
-        for (let index = notes.length - 1; index >= 0; index--) {
-          if (notes[index].groupId !== id) continue;
-          for (const block of notes[index].blocks) discardBlockHistory(block.id);
-          notes.splice(index, 1);
-        }
+        const contained = notes.map((note, index) => ({ note, index })).filter(({ note }) => note.groupId === id);
+        for (const child of [...contained].reverse()) notes.splice(child.index, 1);
+        putInTrash({ kind: 'group', index, group: item, notes: contained });
       } else {
-        for (const block of item.blocks) discardBlockHistory(block.id);
+        putInTrash({ kind: 'note', index, note: item });
       }
       recoverSelection();
       render();
       queueSave();
+      queueView();
     });
   }
 }
 
-async function copyBlock(block, button) {
+async function copyText(text, title) {
   try {
-    await invoke('copy_text', { text: block.text });
+    await invoke('copy_text', { text });
+    return true;
   } catch {
-    openDialog(t('copyBlock'), `<label for="fn-manual-copy">${t('copyManual')}</label><textarea id="fn-manual-copy" rows="6" readonly></textarea>`, '', null);
-    const text = fields.querySelector('textarea');
-    text.value = block.text;
-    text.select();
-    return;
+    openDialog(title, `<label for="fn-manual-copy">${t('copyManual')}</label><textarea id="fn-manual-copy" rows="6" readonly></textarea>`, '', null);
+    const selection = fields.querySelector('textarea');
+    selection.value = text;
+    selection.select();
+    return false;
   }
+}
+
+async function copyBlock(block, button) {
+  if (!await copyText(block.text, t('copyBlock'))) return;
   button.dataset.copied = 'true';
   button.querySelector('span').textContent = t('copied');
   announcement.textContent = t('copiedAll');
@@ -454,6 +665,11 @@ function confirmDialog() {
   dialog.close();
   action?.(value);
 }
+
+dialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  cancelDialog();
+});
 
 root.addEventListener('contextmenu', (event) => {
   const target = event.target.closest('[data-context]');
@@ -521,13 +737,13 @@ root.addEventListener('click', (event) => {
     group.open = !group.open;
     renderTree();
     tree.querySelector(`[data-id="${group.id}"]`).focus({ preventScroll: true });
-    queueSave();
+    queueView();
   } else if (action === 'select') {
-    if (selectedId !== button.dataset.id) activeEdit = null;
+    if (selectedId !== button.dataset.id) finishEditing();
     selectedId = button.dataset.id;
     render();
     tree.querySelector(`[data-id="${selectedId}"]`).focus({ preventScroll: true });
-    queueSave();
+    queueView();
   } else if (action === 'new-note') {
     createNote(null);
   } else if (action === 'new-group') {
@@ -540,19 +756,36 @@ root.addEventListener('click', (event) => {
   } else if (action === 'menu') {
     applyMenu(button.dataset.choice);
   } else if (action === 'cancel-dialog') {
-    dialog.close();
+    cancelDialog();
   } else if (action === 'confirm-dialog') {
     confirmDialog();
   } else if (action === 'add-block') {
     addBlock();
   } else if (action === 'settings') {
     openSettings();
+  } else if (action === 'open-trash') {
+    openTrash();
+  } else if (action === 'restore-trash') {
+    restoreTrash(button.dataset.id);
+  } else if (action === 'purge-trash' || action === 'empty-trash') {
+    removeTrash(button.dataset.id);
+  } else if (action === 'open-backups') {
+    void openBackups();
   } else if (action === 'open-directory') {
-    void invoke('open_data_directory').catch((error) => { showError(t('directoryFailed'), error); });
+    void invoke('open_data_directory').catch((error) => { showNotice(t('directoryFailed') + ' ' + error); });
   } else if (action === 'retry-save') {
     void flushSave().catch(() => {});
   } else if (action === 'retry-load') {
     void initialize();
+  } else if (action === 'retry-close') {
+    void attemptClose();
+  } else if (action === 'copy-and-close') {
+    void attemptClose('copy');
+  } else if (action === 'discard-and-close') {
+    openDialog(t('discardAndClose'), `<p>${t('discardCloseConfirm')}</p>`, t('discardAndClose'), () => {
+      void attemptClose('discard');
+    }, () => showCloseDialog(closeError));
+    cancel.focus();
   } else {
     const card = button.closest('[data-context="block"]');
     if (!card) return;
@@ -567,9 +800,10 @@ root.addEventListener('click', (event) => {
     }
     if (action === 'edit') startEditing(block);
     if (action === 'finish') {
-      activeEdit = null;
+      finishEditing();
       render();
-      focusAction(pane, block.id, 'edit');
+      if (selectedNote()?.blocks.includes(block)) focusAction(pane, block.id, 'edit');
+      else pane.querySelector('[data-action="add-block"]')?.focus({ preventScroll: true });
     }
   }
 });
@@ -580,35 +814,111 @@ function openSettings() {
       <option value="zh-CN"${getLanguage() === 'zh-CN' ? ' selected' : ''}>简体中文</option>
       <option value="zh-TW"${getLanguage() === 'zh-TW' ? ' selected' : ''}>繁體中文</option>
     </select>
+    <label for="fn-font-size">${t('fontSize')}</label>
+    <select id="fn-font-size">
+      ${Array.from({ length: 13 }, (_, index) => index + 12).map((size) =>
+        `<option value="${size}"${size === fontSize ? ' selected' : ''}>${size}</option>`).join('')}
+    </select>
     <label for="fn-data-directory">${t('dataDirectory')}</label>
     <input id="fn-data-directory" type="text" value="${esc(dataDirectory)}" readonly>
-    <button type="button" class="fn-button fn-open-data" data-action="open-directory">${t('openDataDirectory')}</button>`,
+    <div class="fn-inline-actions">
+      <button type="button" class="fn-button" data-action="open-directory">${t('openDataDirectory')}</button>
+      <button type="button" class="fn-button" data-action="open-trash">${t('trash')}</button>
+    </div>`,
   t('confirm'), (nextLanguage) => {
     setLanguage(nextLanguage);
+    fontSize = Number(fields.querySelector('#fn-font-size').value);
+    root.style.setProperty('--fn-reading-size', fontSize + 'px');
     translateShell();
     render();
-    queueSave();
+    queueView();
   });
 }
 
-tree.addEventListener('scroll', queueSave, { passive: true });
-pane.addEventListener('scroll', queueSave, { passive: true });
+function showLoadError(error) {
+  pane.innerHTML = `<p class="fn-empty">${t('loadFailed')} ${esc(error)}</p>
+    <div class="fn-inline-actions">
+      <button type="button" class="fn-button" data-action="retry-load">${t('retry')}</button>
+      <button type="button" class="fn-button" data-action="open-backups">${t('restoreBackup')}</button>
+      <button type="button" class="fn-button" data-action="open-directory">${t('openDataDirectory')}</button>
+    </div>`;
+}
+
+async function restoreBackup(timestamp) {
+  try {
+    await invoke('restore_backup', { timestamp: Number(timestamp) });
+    await initialize();
+    if (storageReady) showNotice(t('restored'));
+  } catch (error) {
+    showLoadError(t('restoreFailed') + ' ' + error);
+  }
+}
+
+async function openBackups() {
+  try {
+    const backups = await invoke('list_backups');
+    const options = backups.map((id) => `<option value="${id}">${esc(trashDate(id))}</option>`).join('');
+    openDialog(t('restoreBackup'), options
+      ? `<p>${t('restoreBackupHint')}</p><label for="fn-backup">${t('backupDate')}</label>
+         <select id="fn-backup" name="value">${options}</select>`
+      : `<p>${t('noBackups')}</p>`,
+    options ? t('restore') : '', (timestamp) => { void restoreBackup(timestamp); });
+  } catch (error) {
+    showLoadError(error);
+  }
+}
+
+function showCloseDialog(error, copyError) {
+  openDialog(t('closeSaveFailed'), `<p>${t('closeSaveHint')}</p>
+    <p>${esc(error)}</p>
+    ${copyError ? `<p role="alert">${t('copyFileFailed')} ${esc(copyError)}</p>` : ''}
+    <div class="fn-inline-actions">
+      <button type="button" class="fn-button fn-primary" data-action="retry-close">${t('retry')}</button>
+      <button type="button" class="fn-button" data-action="copy-and-close">${t('copyAndClose')}</button>
+      <button type="button" class="fn-button fn-danger" data-action="discard-and-close">${t('discardAndClose')}</button>
+    </div>`, '', null);
+  cancel.textContent = t('continueEditing');
+  cancel.focus();
+}
+
+async function attemptClose(mode = 'save') {
+  if (closing) return;
+  closing = true;
+  root.inert = true;
+  dialog.inert = true;
+  try {
+    if (mode === 'save') await flushSave();
+    if (mode === 'copy') {
+      const saved = await invoke('save_copy', { document: documentSnapshot(), title: t('saveCopy') });
+      if (!saved) return;
+    }
+    clearTimeout(saveTimer);
+    await flushView().catch(() => {});
+    await invoke('exit_after_save');
+  } catch (error) {
+    if (mode === 'copy') showCloseDialog(closeError, error);
+    else {
+      closeError = error;
+      showCloseDialog(error);
+    }
+  } finally {
+    dialog.inert = false;
+    root.inert = false;
+    closing = false;
+    if (dialog.open && !dialogAction) cancel.focus();
+  }
+}
+
+tree.addEventListener('scroll', queueView, { passive: true });
+pane.addEventListener('scroll', queueView, { passive: true });
+new ResizeObserver(updateBlockLayout).observe(pane);
+void document.fonts.ready.then(updateBlockLayout);
 
 async function startApp() {
   if (desktop) {
-    await desktop.window.getCurrentWindow().onCloseRequested(async (event) => {
+    await desktop.window.getCurrentWindow().onCloseRequested((event) => {
       event.preventDefault();
-      if (closing) return;
-      closing = true;
-      root.inert = true;
-      try {
-        if (storageReady && selectedId) revision += 1;
-        await flushSave();
-        await invoke('exit_after_save');
-      } catch {
-        root.inert = false;
-        closing = false;
-      }
+      void attemptClose();
     });
   }
   await initialize();
