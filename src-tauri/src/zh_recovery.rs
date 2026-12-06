@@ -24,6 +24,7 @@ pub(super) struct PreparedRecovery {
     source: PathBuf,
     source_stamp: FileStamp,
     primary_stamp: Option<FileStamp>,
+    checkpoint_saved: bool,
 }
 
 impl PreparedRecovery {
@@ -80,7 +81,7 @@ fn prepare(
     state.next_token += 1;
     let token = state.next_token;
     let name = source.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    state.preview = Some(PreparedRecovery { token, source, source_stamp, primary_stamp });
+    state.preview = Some(PreparedRecovery { token, source, source_stamp, primary_stamp, checkpoint_saved: false });
     Ok(RecoverySummary {
         token, name, timestamp,
         group_count: preview.groups.len(),
@@ -231,24 +232,28 @@ pub(crate) async fn apply_recovery(
         if archive {
             archive_damage(directory, &main).map_err(|_| StorageError::new("archiveFailed"))?;
         }
-        if let Some(previous) = &previous {
-            backups::keep(directory, previous, true, state.recovery_source())
-                .map_err(|_| StorageError::new("recoveryBackupFailed"))?;
+        if !prepared.checkpoint_saved || note_id.is_none() {
+            if let Some(previous) = &previous {
+                backups::keep_before_recovery(directory, previous, state.recovery_source())
+                    .map_err(|_| StorageError::new("recoveryBackupFailed"))?;
+            }
         }
         if file_stamp(&main)? != primary_stamp {
             return Err(StorageError::new("mainChanged"));
         }
         write_json_file(&main, &incoming, primary_stamp.is_some())?;
         state.has_primary = true;
-        if note_id.is_some() {
-            if let Some(preview) = &mut state.preview {
-                preview.update_primary_stamp(&main);
-            }
-        }
-        let backup_warning = backups::keep(directory, &incoming, false, state.recovery_source()).is_err();
         if note_id.is_none() {
             state.preview = None;
+        } else if let Some(preview) = &mut state.preview {
+            preview.update_primary_stamp(&main);
+            preview.checkpoint_saved |= previous.is_some();
         }
+        let backup_warning = previous.is_none() && match backups::list(directory) {
+            Ok(files) if files.is_empty() => backups::keep(directory, &incoming, state.recovery_source()).is_err(),
+            Ok(_) => false,
+            Err(_) => true,
+        };
         Ok(SaveReport { backup_warning })
     }).await
 }
@@ -333,7 +338,7 @@ pub(crate) async fn rebuild_document(document: Document, app: AppHandle) -> Resu
             preview.update_primary_stamp(&main);
         }
         Ok(SaveReport {
-            backup_warning: backups::keep(directory, &document, false, state.recovery_source()).is_err(),
+            backup_warning: backups::keep(directory, &document, state.recovery_source()).is_err(),
         })
     }).await
 }

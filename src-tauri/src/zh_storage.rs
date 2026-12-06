@@ -289,7 +289,7 @@ pub(crate) async fn load_document(app: AppHandle) -> Result<LoadedDocument, Stor
                 state.has_primary = true;
                 let backup_warning = match backups::list(directory) {
                     Ok(files) if files.is_empty() => {
-                        backups::keep(directory, &document, false, state.recovery_source()).is_err()
+                        backups::keep(directory, &document, state.recovery_source()).is_err()
                     }
                     Ok(_) => false,
                     Err(_) => true,
@@ -332,7 +332,7 @@ pub(crate) async fn save_document(document: Document, app: AppHandle) -> Result<
         }
         state.has_primary = true;
         let backup_source = previous.as_ref().unwrap_or(&document);
-        let backup_warning = backups::keep(directory, backup_source, false, state.recovery_source()).is_err();
+        let backup_warning = backups::keep(directory, backup_source, state.recovery_source()).is_err();
         Ok(SaveReport { backup_warning })
     }).await
 }

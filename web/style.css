@@ -150,12 +150,15 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background:
   #zh-notes .fn-block-controls, #zh-notes .fn-history { display: flex; gap: 10px; }
   #zh-notes .fn-history { gap: 5px; margin-inline-start: clamp(7px, 1.1vw, 12px); }
   #zh-notes .fn-block-title { margin-inline-end: clamp(12px, 2.35vw, 24px); font-size: 13px; font-weight: 500; color: var(--hj-ink); overflow-wrap: anywhere; } /* ← 花笺 */
-  #zh-notes .fn-subtle { border-color: transparent; background: transparent; color: var(--hj-ink-ghost); min-height: 28px; padding-inline: 5px; font-size: 11px; } /* ← 花笺 工具栏文字按钮 */
-  #zh-notes .fn-subtle:hover { background: var(--hj-paper-warm); color: var(--hj-ink-faint); border-color: transparent; } /* ← 花笺 */
-  #zh-notes .fn-subtle:disabled { background: transparent; border-color: transparent; color: var(--hj-ink-ghost); }
-  #zh-notes .fn-history button:disabled { opacity: .3; } /* ← 花笺 disabled:opacity-30 */
-  #zh-notes .fn-copy { background: #1e2a21; border-color: color-mix(in srgb, var(--hj-bamboo) 22%, transparent); color: var(--hj-bamboo); margin-left: auto; } /* ← 花笺 */
-  #zh-notes .fn-copy:hover { background: var(--hj-bamboo-glow); color: var(--hj-bamboo-light); } /* ← 花笺 */
+  #zh-notes .fn-button:is(.fn-subtle, .fn-copy) {
+    background: #1e2a21; border-color: color-mix(in srgb, var(--hj-bamboo) 22%, transparent); color: var(--hj-bamboo);
+  }
+  #zh-notes :is(.fn-subtle, .fn-copy):hover:not(:disabled) {
+    background: var(--hj-bamboo-glow); color: var(--hj-bamboo-light);
+  }
+  #zh-notes .fn-subtle { min-height: 28px; padding: 3px 9px; }
+  #zh-notes .fn-subtle:disabled { opacity: .45; cursor: default; }
+  #zh-notes .fn-copy { margin-left: auto; }
   #zh-notes .fn-copy[data-copied="true"] { color: var(--hj-bamboo-light); }
   #zh-notes .fn-text {
     padding: 12px 15px 15px; color: var(--fn-reading); white-space: pre-wrap; overflow-wrap: anywhere;
